@@ -261,3 +261,82 @@ def dedupe_duplicate_lines(lines: list[ParsedLine]) -> list[ParsedLine]:
             continue
         result.append(line)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Форма с фиксированной раскладкой колонок (ТТН, Додаток 7).
+# Колонки НЕ имеют имён, они имеют номера — строка-легенда "1 2 3 ... 11"
+# под шапкой. Роли берутся по номеру из легенды, а не по тексту шапки.
+# Физическая колонка без номера в легенде (например, "Температурний
+# режим") получает UNKNOWN. Слепая: раскладка и роли приходят параметрами.
+# ---------------------------------------------------------------------------
+
+def _legend_numbers(cells: list[str | None]) -> dict[int, int]:
+    """{физический индекс колонки: номер из легенды}; None, если строка не легенда."""
+    numbers: dict[int, int] = {}
+    for idx, cell in enumerate(cells):
+        text = (cell or "").strip()
+        if not text:
+            continue
+        if not text.isdigit():
+            return {}
+        numbers[idx] = int(text)
+    return numbers
+
+
+def is_legend_row(cells: list[str | None], min_columns: int) -> bool:
+    """Легенда: все непустые ячейки — целые, строго возрастающие, не меньше
+    min_columns штук. От строки данных отличается тем, что в данных
+    есть текст (название, единица) или числа не идут подряд."""
+    numbers = _legend_numbers(cells)
+    values = [numbers[i] for i in sorted(numbers)]
+    return (
+        len(values) >= min_columns
+        and values == sorted(set(values))
+        and values[0] == 1
+    )
+
+
+def roles_from_legend(
+    legend_cells: list[str | None],
+    layout: dict[int, str],
+    layout_name_to_role: dict[str, ColumnRole],
+) -> dict[int, ColumnRole]:
+    roles: dict[int, ColumnRole] = {}
+    for idx, number in _legend_numbers(legend_cells).items():
+        name = layout.get(number)
+        roles[idx] = layout_name_to_role.get(name, ColumnRole.UNKNOWN) if name else ColumnRole.UNKNOWN
+    return roles
+
+
+def assemble_fixed_layout_document(
+    pages_rows: list[list[list[str | None]]],
+    layout: dict[int, str],
+    layout_name_to_role: dict[str, ColumnRole],
+) -> list[ParsedLine]:
+    """
+    Таблица начинается на первой странице, где нашлась легенда; всё, что
+    было до неё (например, таблица транспортного средства на стр.0),
+    игнорируется. С этой страницы берутся ВСЕ строки следующих страниц:
+    повторные легенды и пустые строки отбрасываются, шапка не нужна.
+    """
+    min_columns = max(2, len(layout) - 1)
+    roles: dict[int, ColumnRole] | None = None
+    data_rows: list[list[str | None]] = []
+
+    for page_rows in pages_rows:
+        for row in page_rows:
+            if is_legend_row(row, min_columns):
+                if roles is None:
+                    roles = roles_from_legend(row, layout, layout_name_to_role)
+                continue
+            if roles is not None:
+                data_rows.append(row)
+
+    if roles is None:
+        return []
+
+    # Шапка и легенда уже отброшены: данные начинаются с индекса 0,
+    # поэтому header_idx = -1 (assemble берёт rows[header_idx + 1:]).
+    lines = assemble_parsed_lines(data_rows, -1, roles)
+    return dedupe_duplicate_lines(lines)

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    LargeBinary,
     Column,
     Float,
     Integer,
@@ -96,6 +98,21 @@ class Word(BaseModel):
     confidence: float = 1.0
 
 
+class ExtractedPage(BaseModel):
+    """Страница (лист) после шагов 1-4 пайплайна: таблица вынута, слова
+    таблицы вычтены. Одинаково для PDF/Excel/Word — форматный слой делает
+    ровно один шаг (файл -> ExtractedDocument), всё дальше слепо к формату.
+    TODO: несколько таблиц на странице (сейчас плоский список плотных строк)."""
+    page_number: int
+    table_rows: list[list[str | None]] = []
+    words: list[Word] = []          # текст вне таблицы: шапка, подвал, реквизиты
+
+
+class ExtractedDocument(BaseModel):
+    source_document_class: DocumentClass
+    pages: list[ExtractedPage]
+
+
 class RawMatrixDocument(BaseModel):
     source_document_class: DocumentClass
     pages: list[list[Word]]
@@ -120,11 +137,14 @@ class DocumentHeader(BaseModel):
 
 
 class TableRow(BaseModel):
+    # row_id выдаём МЫ, 1С возвращает его в квитанции /resolved как есть —
+    # так строки не путаются, даже если порядок/нумерация изменились.
+    row_id: UUID = Field(default_factory=uuid4)
     line_number: int
     raw_name: str
     unit_code: str | None
     vat_rate: str | None
-    quantity: float
+    quantity: float | None = None   # у части строк (услуги, мусорные) количества нет
     price: float | None = None
     amount: float | None = None
     match_status: MatchStatus
@@ -178,8 +198,42 @@ class TaskAcceptedResponse(BaseModel):
     status: TaskStatus
 
 
-class RowResolutionRequest(BaseModel):
-    resolved_item_guid: UUID
+class TaskStatusResponse(BaseModel):
+    """Опрос задачи. result заполнен только когда обработка завершена."""
+    task_id: UUID
+    status: TaskStatus
+    error_message: str | None = None
+    result: dict | None = None
+
+
+class RowReceipt(BaseModel):
+    """Итог по одной строке: что выбрали в 1С. item_guid пуст, если строку
+    так и не связали с номенклатурой."""
+    row_id: UUID                     # наш идентификатор из результата
+    line_key: str | None = Field(default=None, max_length=200)   # ключ строки в документе 1С (справочно)
+    item_guid: UUID | None = None    # строго UUID: склеенное/обрезанное значение -> 422, связка не пишется
+
+
+class ReceiptResponse(BaseModel):
+    applied: int            # сколько строк дали/обновили связку
+    skipped: int            # строки без выбора, неизвестный row_id или повтор row_id
+    duplicate: bool = False  # та же квитанция уже была применена
+    # row_id, которые мы не приняли (чужие/неизвестные или повторные в этой квитанции);
+    # ключа нет, если таких не было
+    rejected_row_ids: list[UUID] | None = None
+
+
+class DocumentReceiptRequest(BaseModel):
+    """Квитанция /resolved по всей задаче. 1С присылает её, когда бухгалтер
+    обработал документ (может быть через дни, пачками). ИДЕМПОТЕНТНА:
+    повторная отправка той же квитанции ничего не ломает. database_id и
+    task_id берутся из токена и пути, не из тела."""
+    document_key: str = Field(min_length=1, max_length=200)   # ключ документа в 1С (ссылка/GUID)
+    # Ответственность: кто создал документ и кто его (пере)провёл. Как в самой 1С —
+    # пишется не только автор, но и редактор. Имя/идентификатор пользователя 1С.
+    author: str | None = Field(default=None, max_length=200)
+    editor: str | None = Field(default=None, max_length=200)
+    rows: list[RowReceipt]
 
 
 class NomenclatureSyncRequest(BaseModel):
@@ -230,6 +284,8 @@ class TaskORM(Base):
     __tablename__ = "tasks"
     task_id = Column(PG_UUID, primary_key=True)
     database_id = Column(String(50), nullable=False, index=True)
+    document_key = Column(String(100), nullable=True)  # ключ документа в 1С, из квитанции
+    receipt_hash = Column(String(64), nullable=True)   # хэш последней применённой квитанции (повтор -> no-op)
     file_hash = Column(String(64), nullable=False)  # SHA-256 сырых байт файла —
     # защита от повторной отправки того же файла нетерпеливым пользователем
     # ДО получения результата (не идемпотентность всего процесса, а узкая
@@ -239,6 +295,9 @@ class TaskORM(Base):
     status = Column(String(30), nullable=False, default="ACCEPTED")
     error_message = Column(Text, nullable=True)
     result_json = Column(JSON, nullable=True)
+    # Сырой файл хранится только до конца обработки (асинхронность: сервис
+    # может перезапуститься между приёмом и разбором), потом стирается.
+    file_bytes = Column(LargeBinary, nullable=True)
     anonymized_at = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True))
     updated_at = Column(TIMESTAMP(timezone=True))
@@ -263,6 +322,10 @@ class TenantSettingsORM(Base):
     max_suggestions = Column(Integer, default=3)
     ambiguous_group_as_decimal = Column(Boolean, default=False)
     embedding_model = Column(String(100), default="multilingual-e5-base")
+    # Сколько дней хранить raw_name строк в результате, считая от последнего изменения
+    # задачи (приём или последняя квитанция): бухгалтер может смотреть документ долго,
+    # а исправляющая квитанция должна ещё сработать. Потом названия стираются.
+    raw_name_retention_days = Column(Integer, default=30)
     updated_at = Column(TIMESTAMP(timezone=True))
 
 
@@ -274,3 +337,37 @@ class ApiKeyORM(Base):
     label = Column(String(200), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True))
     revoked_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class ConfirmedLinkORM(Base):
+    """Память подтверждений: нормализованное название строки -> позиция
+    номенклатуры, которую выбрал человек в 1С. Строго в разрезе database_id.
+    Заполняется из квитанции /resolved; в каскаде матчинга проверяется
+    ПЕРВЫМ (до штрихкода/pg_trgm/вектора). confirm_count защищает от
+    случайной ошибки: связку можно отозвать, если счётчик мал и есть
+    противоречащая. TODO (matching): логика наполнения и отзыва."""
+    __tablename__ = "confirmed_links"
+    database_id = Column(String(50), primary_key=True)
+    name_norm = Column(Text, primary_key=True)
+    item_guid = Column(PG_UUID, primary_key=True)
+    confirm_count = Column(Integer, nullable=False, default=1)
+    last_confirmed_at = Column(TIMESTAMP(timezone=True))
+    last_confirmed_by = Column(String(200), nullable=True)   # редактор (иначе автор) последнего подтверждения
+
+
+class ConfirmationLogORM(Base):
+    """Журнал подтверждений, ТОЛЬКО ДОПИСЫВАЕТСЯ (не обновляется и не удаляется).
+    confirmed_links хранит текущее состояние ("последняя связка побеждает"), а
+    здесь остаётся вся история: кто, когда и какую позицию выбрал для названия.
+    Ответственность лежит на человеке, проводившем документ в 1С."""
+    __tablename__ = "confirmation_log"
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    database_id = Column(String(50), nullable=False, index=True)
+    task_id = Column(PG_UUID, nullable=False)
+    document_key = Column(String(100), nullable=True)
+    row_id = Column(PG_UUID, nullable=False)
+    name_norm = Column(Text, nullable=False)
+    item_guid = Column(PG_UUID, nullable=False)
+    author = Column(String(200), nullable=True)
+    editor = Column(String(200), nullable=True)
+    confirmed_at = Column(TIMESTAMP(timezone=True))

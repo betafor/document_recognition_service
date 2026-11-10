@@ -65,3 +65,36 @@ CREATE TABLE IF NOT EXISTS api_keys (
     revoked_at TIMESTAMP WITH TIME ZONE
 );
 CREATE INDEX IF NOT EXISTS idx_api_keys_database_id ON api_keys(database_id);
+
+
+-- Память подтверждений (из квитанции /resolved), строго по database_id
+CREATE TABLE IF NOT EXISTS confirmed_links (
+    database_id VARCHAR(50) NOT NULL,
+    name_norm TEXT NOT NULL,
+    item_guid UUID NOT NULL,
+    confirm_count INT NOT NULL DEFAULT 1,
+    last_confirmed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    PRIMARY KEY (database_id, name_norm, item_guid)
+);
+
+-- Дополнения к уже созданным таблицам (идемпотентно: безопасно при повторе)
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS document_key VARCHAR(100);
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS raw_name_retention_days INT NOT NULL DEFAULT 30;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS file_bytes BYTEA;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS receipt_hash VARCHAR(64);
+ALTER TABLE confirmed_links ADD COLUMN IF NOT EXISTS last_confirmed_by VARCHAR(200);
+
+-- Журнал подтверждений: только добавление записей (кто, когда, что выбрал)
+CREATE TABLE IF NOT EXISTS confirmation_log (
+    id BIGSERIAL PRIMARY KEY,
+    database_id VARCHAR(50) NOT NULL,
+    task_id UUID NOT NULL,
+    document_key VARCHAR(100),
+    row_id UUID NOT NULL,
+    name_norm TEXT NOT NULL,
+    item_guid UUID NOT NULL,
+    author VARCHAR(200),
+    editor VARCHAR(200),
+    confirmed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_confirmation_log_db ON confirmation_log(database_id, task_id);

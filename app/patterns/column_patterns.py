@@ -23,3 +23,19 @@ ROLE_KEYWORDS: dict[ColumnRole, set[str]] = {
 }
 
 MIN_ROLE_SCORE = 1  # хотя бы одно совпадение (score = длина лучшего совпадения)
+
+
+# Имена колонок fixed_column_layout (см. tenants.py) -> ColumnRole.
+# Только то, что нужно для сборки строк; остальные колонки формы ТТН
+# (идентификация животного, пакування, документи, маса) остаются UNKNOWN.
+# ВНИМАНИЕ: в ТТН "Кількість місць" — это МІСЦЯ (ящики/пакети), а не штуки,
+# поэтому quantity * price != amount (цена без ПДВ за ШТУКУ, сумма З ПДВ).
+# TODO (matching): количество штук нужно брать из "Вид пакування" ("ящ 20 шт.").
+LAYOUT_NAME_TO_ROLE: dict[str, ColumnRole] = {
+    "line_number": ColumnRole.LINE_NUMBER,
+    "cargo_name": ColumnRole.NOMENCLATURE,
+    "unit_of_measure": ColumnRole.UNIT,
+    "quantity_places": ColumnRole.QUANTITY,
+    "price_excl_vat": ColumnRole.PRICE,
+    "total_amount_incl_vat": ColumnRole.AMOUNT,
+}

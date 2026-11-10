@@ -73,6 +73,8 @@ def resolve_table_patterns(kind: DocumentKind) -> dict:
     TableClassifier.find_header_row()/find_footer_boundary().
     """
     from app.patterns.table_patterns import (
+        DEFAULT_FOOTER_KEYWORDS,
+        DEFAULT_HEADER_KEYWORDS,
         FOOTER_KEYWORDS_BY_KIND,
         HEADER_KEYWORDS_BY_KIND,
         MIN_HEADER_SCORE,
@@ -80,8 +82,12 @@ def resolve_table_patterns(kind: DocumentKind) -> dict:
     )
 
     return {
-        "header_keywords": HEADER_KEYWORDS_BY_KIND.get(kind),
-        "footer_keywords": FOOTER_KEYWORDS_BY_KIND.get(kind, {"всього", "разом", "итого", "всего"}),
+        # Вид документа неизвестен (UNKNOWN) -> универсальный набор; у видов
+        # со своим маркером начала таблицы (ТТН) общий скоринг не нужен.
+        "header_keywords": HEADER_KEYWORDS_BY_KIND.get(
+            kind, None if kind in TABLE_START_MARKER_BY_KIND else DEFAULT_HEADER_KEYWORDS
+        ),
+        "footer_keywords": FOOTER_KEYWORDS_BY_KIND.get(kind, DEFAULT_FOOTER_KEYWORDS),
         "table_start_marker": TABLE_START_MARKER_BY_KIND.get(kind),
         "min_score": MIN_HEADER_SCORE,
     }
@@ -95,3 +101,19 @@ def resolve_column_patterns() -> dict:
     from app.patterns.column_patterns import MIN_ROLE_SCORE, ROLE_KEYWORDS
 
     return {"role_keywords": ROLE_KEYWORDS, "min_score": MIN_ROLE_SCORE}
+
+
+def resolve_header_patterns(kind: DocumentKind):
+    """Связывает вид документа с шаблонами шапки (см. app/patterns/header_patterns.py)."""
+    from app.header import HeaderPatterns
+    from app.patterns import header_patterns as hp
+
+    return HeaderPatterns(
+        number_and_date=hp.NUMBER_AND_DATE,
+        months=hp.MONTHS,
+        identifiers=hp.IDENTIFIER_PATTERNS,
+        seller_markers=hp.SELLER_MARKERS_BY_KIND.get(kind, hp.DEFAULT_SELLER_MARKERS),
+        party_line_markers=hp.PARTY_LINE_MARKERS_BY_KIND.get(kind, ()),
+        unlabeled_code=hp.UNLABELED_CODE,
+        name_terminator=hp.NAME_TERMINATOR,
+    )

@@ -6,8 +6,12 @@ import io
 
 import pdfplumber
 
-from app.geometry import cluster_words_into_lines, extract_words_normalized
-from app.models import DocumentClass, RawMatrixDocument, Word
+from app.geometry import (
+    cluster_words_into_lines,
+    extract_table_and_header_words,
+    extract_words_normalized,
+)
+from app.models import DocumentClass, ExtractedDocument, ExtractedPage, RawMatrixDocument, Word
 
 
 class PdfDigitalController:
@@ -22,4 +26,16 @@ class PdfDigitalController:
         return RawMatrixDocument(
             source_document_class=DocumentClass.DIGITAL_PDF_INVOICE_LIKE,
             pages=pages,
+        )
+
+    def extract(self, file_bytes: bytes) -> ExtractedDocument:
+        """Файл -> контейнер (шаги 1-4: таблицы, слова, вычитание).
+        Синхронный и тяжёлый: вызывать через asyncio.to_thread."""
+        pages: list[ExtractedPage] = []
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            for page_number, page in enumerate(pdf.pages):
+                rows, leftover = extract_table_and_header_words(page, page_number)
+                pages.append(ExtractedPage(page_number=page_number, table_rows=rows, words=leftover))
+        return ExtractedDocument(
+            source_document_class=DocumentClass.DIGITAL_PDF_INVOICE_LIKE, pages=pages
         )

@@ -13,3 +13,9 @@ engine = create_async_engine(
     connect_args={"server_settings": {"search_path": f"{settings.POSTGRES_SCHEMA},public"}},
 )
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def get_session():
+    """FastAPI-зависимость: одна сессия на запрос."""
+    async with AsyncSessionLocal() as session:
+        yield session

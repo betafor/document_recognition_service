@@ -17,7 +17,7 @@ DEFAULT_HEADER_KEYWORDS = {
     "кіл-сть", "кількість", "од.", "ціна", "сума", "товар", "найменування",
     "штрихкод", "код",
 }
-DEFAULT_FOOTER_KEYWORDS = {"всього", "разом", "итого", "всего"}
+DEFAULT_FOOTER_KEYWORDS = {"всього", "усього", "разом", "итого", "всего"}
 # "пдв"/"vat" сюда НЕ включаем — см. регрессионный тест
 # test_nakladna_2482_footer_not_triggered_by_pdv_in_wrapped_header
 

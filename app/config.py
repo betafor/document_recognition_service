@@ -19,6 +19,16 @@ class Settings(BaseSettings):
     # свои схемы, а в public писать, как правило, нельзя.
     POSTGRES_SCHEMA: str = "public"
 
+    WORKER_ENABLED: bool = True      # воркер разбора живёт в процессе API
+    WORKER_POLL_SECONDS: float = 2.0
+    STALE_PROCESSING_MINUTES: int = 10  # PROCESSING дольше -> вернуть в очередь
+    # Срок хранения названий строк (raw_name) в результате по умолчанию, дни, считая от
+    # последнего изменения задачи (создание или последняя квитанция). У клиента можно
+    # переопределить: tenant_settings.raw_name_retention_days.
+    RAW_NAME_RETENTION_DAYS: int = 30
+    ANONYMIZE_EVERY_SECONDS: float = 3600.0   # как часто воркер подчищает просроченные
+    MAX_UPLOAD_MB: int = 20  # потолок размера файла; больше -> 413
+
     EMBEDDING_MODEL_ENDPOINT: str = ""  # заполним на Этапе matching
 
     @property

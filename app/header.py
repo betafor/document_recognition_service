@@ -1,0 +1,96 @@
+"""Шапка документа: номер, дата, продавец, идентификаторы.
+Класс "слепой": ни слов, ни языков, ни видов документа внутри нет —
+всё приходит параметром из app/patterns/header_patterns.py."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
+from app.models import DocumentHeader, RecognizedIdentifier
+
+
+@dataclass
+class HeaderPatterns:
+    number_and_date: re.Pattern
+    months: dict[str, int]
+    identifiers: dict[str, list[re.Pattern]]
+    seller_markers: tuple[str, ...]
+    party_line_markers: tuple[str, ...]
+    unlabeled_code: re.Pattern
+    name_terminator: re.Pattern
+    context_before: int = 50   # символов контекста слева от кода
+    context_after: int = 25    # и справа (двухколонные формы: две стороны на одной строке)
+
+
+class HeaderExtractor:
+    def extract(self, lines: list[str], p: HeaderPatterns) -> DocumentHeader:
+        number, doc_date = self._number_and_date(lines, p)
+        return DocumentHeader(
+            doc_number=number,
+            doc_date=doc_date,
+            raw_seller_name=self._seller_name(lines, p),
+            recognized_identifiers=self._identifiers(lines, p),
+        )
+
+    # номер и дата: первое подходящее совпадение = заголовок документа
+    def _number_and_date(self, lines: list[str], p: HeaderPatterns) -> tuple[str | None, str | None]:
+        for line in lines:
+            for m in p.number_and_date.finditer(line):
+                parsed = self._to_iso(m, p.months)
+                if parsed:
+                    return m.group("num").strip(), parsed
+        return None, None
+
+    @staticmethod
+    def _to_iso(m: re.Match, months: dict[str, int]) -> str | None:
+        try:
+            if m.group("d"):
+                month = months.get(m.group("m").lower())
+                if month is None:
+                    return None
+                return date(int(m.group("y")), month, int(m.group("d"))).isoformat()
+            return date(int(m.group("y2")), int(m.group("m2")), int(m.group("d2"))).isoformat()
+        except ValueError:      # 31.02.2026 и подобное
+            return None
+
+    # продавец: текст после первого найденного слова-маркера, до терминатора
+    def _seller_name(self, lines: list[str], p: HeaderPatterns) -> str | None:
+        for marker in p.seller_markers:
+            rx = re.compile(rf"(?<!\w){re.escape(marker)}(?!\w)\s*:?\s*(.+)", re.IGNORECASE)
+            for line in lines:
+                m = rx.search(line)
+                if not m:
+                    continue
+                tail = m.group(1)
+                cut = p.name_terminator.search(tail)
+                name = (tail[:cut.start()] if cut else tail).strip(" ,:;*-–—")
+                if sum(ch.isalpha() for ch in name) >= 3:   # "-" и пустые поля не берём
+                    return name
+        return None
+
+    # идентификаторы по всему тексту, в порядке появления, без повторов
+    def _identifiers(self, lines: list[str], p: HeaderPatterns) -> list[RecognizedIdentifier]:
+        found: list[tuple[int, int, RecognizedIdentifier]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def add(line_idx: int, m: re.Match, id_type: str, line: str) -> None:
+            value = m.group(1)
+            if (id_type, value) in seen:
+                return
+            seen.add((id_type, value))
+            start, end = m.start(1), m.end(1)
+            context = " ".join(line[max(0, start - p.context_before): end + p.context_after].split())
+            found.append((line_idx, start, RecognizedIdentifier(type=id_type, value=value, context=context)))
+
+        for idx, line in enumerate(lines):
+            for id_type, patterns in p.identifiers.items():
+                for rx in patterns:
+                    for m in rx.finditer(line):
+                        add(idx, m, id_type, line)
+            if any(line.lower().lstrip().startswith(mk) for mk in p.party_line_markers):
+                for m in p.unlabeled_code.finditer(line):
+                    add(idx, m, "EDRPOU" if len(m.group(1)) == 8 else "DRFO", line)
+
+        found.sort(key=lambda t: (t[0], t[1]))
+        return [item for _, _, item in found]
