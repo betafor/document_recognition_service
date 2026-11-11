@@ -39,12 +39,22 @@ class HeaderExtractor:
             for m in p.number_and_date.finditer(line):
                 parsed = self._to_iso(m, p.months)
                 if parsed:
-                    return m.group("num").strip(), parsed
+                    return (m.group("num") or m.group("num_pl")).strip(), parsed
+        # Запасной путь: номер и дата в соседних строках (pl: «Faktura numer …» / «Data wystawienia: …»).
+        # Ищем по склейке нескольких подряд идущих строк; только если в одной строке ничего не нашлось.
+        for i in range(len(lines)):
+            window = " ".join(lines[i:i + 3])
+            for m in p.number_and_date.finditer(window):
+                parsed = self._to_iso(m, p.months)
+                if parsed:
+                    return (m.group("num") or m.group("num_pl")).strip(), parsed
         return None, None
 
     @staticmethod
     def _to_iso(m: re.Match, months: dict[str, int]) -> str | None:
         try:
+            if m.group("y3"):                                   # pl: уже ISO (гггг-мм-дд)
+                return date(int(m.group("y3")), int(m.group("m3")), int(m.group("d3"))).isoformat()
             if m.group("d"):
                 month = months.get(m.group("m").lower())
                 if month is None:

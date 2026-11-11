@@ -7,19 +7,23 @@
 from app.models import ColumnRole
 
 ROLE_KEYWORDS: dict[ColumnRole, set[str]] = {
-    ColumnRole.LINE_NUMBER: {"№", "no", "nr"},
+    ColumnRole.LINE_NUMBER: {"№", "no", "nr", "lp"},
     ColumnRole.NOMENCLATURE: {
         "товар", "найменування", "номенклатура", "послуга", "послуги",
         "услуга", "товари",
+        "nazwa", "towar", "usługi", "uslugi",                 # pl
     },
-    ColumnRole.QUANTITY: {"кіл-сть", "кількість", "количество"},
+    ColumnRole.QUANTITY: {"кіл-сть", "кількість", "количество", "ilość", "ilosc"},
     ColumnRole.UNIT: {"од.", "одиниц", "ед."},
     ColumnRole.UNIT_CODE: {"код одиниці", "код одиницы", "код од"},
-    ColumnRole.PRICE: {"ціна", "цена"},
-    ColumnRole.AMOUNT: {"сума", "сумма"},
-    ColumnRole.VAT_RATE: {"пдв", "ндс", "ставка"},
-    ColumnRole.ARTICLE_CODE: {"артикул", "код"},
+    ColumnRole.PRICE: {"ціна", "цена", "cena"},
+    # pl: «Wartość VAT» — сумма налога, а не сумма строки; роли у неё нет, но она длиннее
+    # «vat» и «wartość», поэтому побеждает и не попадает ни в сумму, ни в ставку.
+    ColumnRole.AMOUNT: {"сума", "сумма", "wartość brutto", "wartosc brutto", "wartość netto", "wartosc netto"},
+    ColumnRole.VAT_RATE: {"пдв", "ндс", "ставка", "vat", "stawka"},
+    ColumnRole.ARTICLE_CODE: {"артикул", "код", "art."},
     ColumnRole.BARCODE: {"штрихкод", "штрих-код"},
+    ColumnRole.UNKNOWN: {"wartość vat", "wartosc vat"},
 }
 
 MIN_ROLE_SCORE = 1  # хотя бы одно совпадение (score = длина лучшего совпадения)

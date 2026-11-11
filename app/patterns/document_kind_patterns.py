@@ -27,9 +27,14 @@ KIND_MARKERS: dict[DocumentKind, set[str]] = {
         "protokół", "odbioru",
     },
     DocumentKind.NAKLADNA: {
+        # видаткова/расходная — документ поставщика (его расход = наш приход);
+        # прибуткова/приходная — приходные накладные (печать 1С у покупателя и у поставщиков)
         "видаткова", "накладна",
+        "прибуткова", "надходження",
         "расходная", "накладная",
-        "faktura", "dostawy",
+        "приходная",
+        # pl: faktura VAT / paragon (продажа нам). Голое «faktura» оставлено у RAKHUNOK (proforma).
+        "faktura numer", "paragon numer", "data sprzedaży", "data sprzedazy",
     },
     DocumentKind.RAKHUNOK: {
         "рахунок", "оплату",
