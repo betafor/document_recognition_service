@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from app.geometry import cluster_words_into_lines
 from app.header import HeaderExtractor
-from app.models import DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine
+from app.models import ColumnRole, DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine
 from app.patterns.column_patterns import LAYOUT_NAME_TO_ROLE
 from app.patterns.document_kind_patterns import KIND_MARKERS, MIN_MATCHES
 from app.semantics import (
@@ -56,10 +56,28 @@ def parse_extracted(doc: ExtractedDocument) -> ParseResult:
             pages_rows, config.fixed_column_layout, LAYOUT_NAME_TO_ROLE
         )
     else:
-        lines = _assemble_by_header(pages_rows, kind)
+        lines = _assemble_by_header(_pick_goods_tables(doc, kind), kind)
 
     header = HeaderExtractor().extract(_text_lines(doc), resolve_header_patterns(kind))
     return ParseResult(kind=kind, lines=lines, header=header, page_count=len(doc.pages), table_count=table_count)
+
+
+def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[list[str | None]]]:
+    """Для каждой страницы — первая таблица, в которой находится шапка товарной таблицы.
+    Если первая таблица страницы подходит (так у всех накладных и актов), ничего не меняется;
+    иначе перебираем остальные (счёт на оплату: сначала таблица банковских реквизитов).
+    Не нашлась нигде — остаётся первая, как раньше."""
+    tp = resolve_table_patterns(kind)
+    classifier = TableClassifier()
+    picked = []
+    for page in doc.pages:
+        chosen = page.table_rows
+        for rows in [page.table_rows, *page.alt_tables]:
+            if rows and classifier.find_header_row_in_cells(rows, tp["header_keywords"], tp["min_score"]) is not None:
+                chosen = rows
+                break
+        picked.append(chosen)
+    return picked
 
 
 def _text_lines(doc: ExtractedDocument) -> list[str]:
@@ -120,6 +138,40 @@ def _cut_at_footer(rows: list[list[str | None]], footer_keywords: set[str], star
     return rows
 
 
+def _merge_split_header(cleaned: list[list[str | None]], header_idx: int, max_above: int = 2) -> list[str | None]:
+    """Шапка из двух физических строк: «Ціна без» над «ПДВ», «Сума без» над «ПДВ».
+    Выбранная строка шапки добирает текст из строк НАД ней, пока они без цифр
+    (цифра в ячейке = уже данные) и не пустые целиком. Колонки склеиваются по номеру."""
+    header = list(cleaned[header_idx])
+    for j in range(header_idx - 1, max(header_idx - 1 - max_above, -1), -1):
+        above = cleaned[j]
+        cells = [c for c in above if c]
+        if not cells or any(_has_digit(c) for c in cells):
+            break
+        header = [" ".join(x for x in (a, b) if x) or None
+                  for a, b in zip(above + [None] * (len(header) - len(above)), header)]
+    return header
+
+
+def _infer_headerless_unit(roles: dict[int, ColumnRole], header: list[str | None],
+                           data_rows: list[list[str | None]]) -> dict[int, ColumnRole]:
+    """Единица измерения часто стоит в колонке БЕЗ заголовка сразу за количеством
+    («Кількість | <пусто>» -> «10 | шт»). Если такая колонка по данным — короткий нечисловой
+    текст в большинстве строк, это единица. Роль уже названной колонки не трогаем."""
+    if ColumnRole.UNIT in roles.values():
+        return roles
+    q = next((i for i, r in sorted(roles.items()) if r == ColumnRole.QUANTITY), None)
+    c = None if q is None else q + 1
+    if c is None or (header[c] if c < len(header) else None) or roles.get(c, ColumnRole.UNKNOWN) != ColumnRole.UNKNOWN:
+        return roles
+    cells = [r[c] if c < len(r) else None for r in data_rows]
+    filled = [x for x in cells if x]
+    if (len(filled) >= 0.6 * max(len(cells), 1) and filled
+            and all(len(x) <= 8 and not any(ch.isdigit() for ch in x) for x in filled)):
+        return {**roles, c: ColumnRole.UNIT}
+    return roles
+
+
 def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: DocumentKind) -> list[ParsedLine]:
     """Шапка ищется на первой странице, где она есть; страницы до неё
     игнорируются, страницы после — продолжение таблицы без шапки."""
@@ -133,8 +185,9 @@ def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: Document
         cleaned = clean_table_rows(rows)
         cp = resolve_column_patterns()
         roles = ColumnMeaningAssigner().assign(
-            cleaned[header_idx], cleaned[header_idx + 1:], cp["role_keywords"], cp["min_score"]
+            _merge_split_header(cleaned, header_idx), cleaned[header_idx + 1:], cp["role_keywords"], cp["min_score"]
         )
+        roles = _infer_headerless_unit(roles, _merge_split_header(cleaned, header_idx), cleaned[header_idx + 1:])
         footer = tp["footer_keywords"]
         trimmed = [_cut_at_footer(rows, footer, header_idx + 1 if n == 0 else 0)
                    for n, rows in enumerate(pages_rows[first:])]

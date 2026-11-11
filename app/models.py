@@ -102,9 +102,11 @@ class ExtractedPage(BaseModel):
     """Страница (лист) после шагов 1-4 пайплайна: таблица вынута, слова
     таблицы вычтены. Одинаково для PDF/Excel/Word — форматный слой делает
     ровно один шаг (файл -> ExtractedDocument), всё дальше слепо к формату.
-    TODO: несколько таблиц на странице (сейчас плоский список плотных строк)."""
+    Несколько таблиц на странице: table_rows — первая (на ней построены контрольные
+    документы), alt_tables — остальные; какая из них товарная, решает разбор по шапке."""
     page_number: int
     table_rows: list[list[str | None]] = []
+    alt_tables: list[list[list[str | None]]] = []
     words: list[Word] = []          # текст вне таблицы: шапка, подвал, реквизиты
 
 
@@ -143,6 +145,7 @@ class TableRow(BaseModel):
     line_number: int
     raw_name: str
     unit_code: str | None
+    unit: str | None = None          # единица как напечатана («шт», «кг»); unit_code — её код
     vat_rate: str | None
     quantity: float | None = None   # у части строк (услуги, мусорные) количества нет
     price: float | None = None
@@ -165,6 +168,7 @@ class ParsedLine(BaseModel):
     line_number: int
     raw_name: str
     unit_code: str | None = None
+    unit: str | None = None          # единица измерения как напечатана («шт», «кг»)
     vat_rate: str | None = None
     quantity: float | None = None
     price: float | None = None

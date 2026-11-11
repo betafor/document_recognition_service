@@ -10,10 +10,10 @@ ROLE_KEYWORDS: dict[ColumnRole, set[str]] = {
     ColumnRole.LINE_NUMBER: {"№", "no", "nr", "lp"},
     ColumnRole.NOMENCLATURE: {
         "товар", "найменування", "номенклатура", "послуга", "послуги",
-        "услуга", "товари",
+        "услуга", "товари", "наименование",
         "nazwa", "towar", "usługi", "uslugi",                 # pl
     },
-    ColumnRole.QUANTITY: {"кіл-сть", "кількість", "количество", "ilość", "ilosc"},
+    ColumnRole.QUANTITY: {"кіл-сть", "кількість", "количество", "кол-во", "ilość", "ilosc"},
     ColumnRole.UNIT: {"од.", "одиниц", "ед."},
     ColumnRole.UNIT_CODE: {"код одиниці", "код одиницы", "код од"},
     ColumnRole.PRICE: {"ціна", "цена", "cena"},

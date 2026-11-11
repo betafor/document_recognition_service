@@ -37,7 +37,7 @@ async def _confirmed_links(session: AsyncSession, database_id: str, names: set[s
 
 def _row(ln: ParsedLine, status: MatchStatus, item_guid, confidence: float) -> TableRow:
     return TableRow(
-        line_number=ln.line_number, raw_name=ln.raw_name, unit_code=ln.unit_code,
+        line_number=ln.line_number, raw_name=ln.raw_name, unit_code=ln.unit_code, unit=ln.unit,
         vat_rate=ln.vat_rate, quantity=ln.quantity, price=ln.price, amount=ln.amount,
         match_status=status, item_guid=item_guid, confidence=confidence,
     )

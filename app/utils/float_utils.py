@@ -40,7 +40,10 @@ class FloatUtils:
         else:
             sep = ',' if last_comma != -1 else '.'
             after = text_clean[text_clean.rfind(sep) + 1:]
-            if text_clean.count(sep) == 1 and len(after) in (1, 2):
+            # Одиночная запятая — всегда десятичная («6,792 кг»): в укр/рос/польских документах
+            # тысячи отделяют пробелом, запятой — никогда. Одиночная точка с тремя цифрами
+            # («100.000») остаётся разделителем тысяч, как и раньше.
+            if text_clean.count(sep) == 1 and (sep == ',' or len(after) in (1, 2)):
                 result = text_clean.replace(sep, '.')
             else:
                 result = text_clean.replace(sep, '')

@@ -170,26 +170,8 @@ def _collapse_fine_grid(table, raw_rows, all_words):
     return out_rows, boxes
 
 
-def extract_table_and_header_words(page, page_number: int) -> tuple[list[list[str | None]], list[Word]]:
-    """
-    Возвращает (текстовые строки ХОРОШИХ рядов таблицы, слова вне таблицы).
-
-    Хороший ряд — плотность непустых ячеек >= ROW_DENSITY_THRESHOLD;
-    мусорные ряды (НФ-727: 1 ячейка из 10 со всем текстом шапки) исключаются
-    и из таблицы, и из вычитания — их слова остаются в "вне таблицы".
-    Текст ячеек — только через extract_table_text (x_tolerance).
-    """
-    all_words = page.extract_words(x_tolerance=RECOMMENDED_X_TOLERANCE)
-
-    def _norm(w) -> Word:
-        return Word(text=w["text"], x0=w["x0"], top=w["top"], x1=w["x1"],
-                    bottom=w["bottom"], page_number=page_number)
-
-    tables = page.find_tables()
-    if not tables:
-        return [], [_norm(w) for w in all_words]
-
-    table = tables[0]  # TODO: несколько таблиц на странице (ТТН стр.0 даёт 4)
+def _table_rows_and_boxes(table, all_words) -> tuple[list[list[str | None]], list]:
+    """Одна таблица -> (текстовые строки ХОРОШИХ рядов, рамки их ячеек для вычитания слов)."""
     raw_rows = extract_table_text(table)
 
     def _is_dense(row) -> bool:
@@ -201,8 +183,45 @@ def extract_table_and_header_words(page, page_number: int) -> tuple[list[list[st
     if len(good) < 3:        # одни осколки шапки: возможно, мелкая сетка (см. _collapse_fine_grid)
         collapsed = _collapse_fine_grid(table, raw_rows, all_words)
         if collapsed is not None:
-            rows_text, boxes = collapsed
-            return rows_text, [_norm(w) for w in all_words if not _in_boxes(w, boxes)]
+            return collapsed
+    return [text for _, text in good], boxes
 
-    leftover = [_norm(w) for w in all_words if not _in_boxes(w, boxes)]
-    return [text for _, text in good], leftover
+
+def extract_page_tables(page, page_number: int):
+    """Страница -> (строки ПЕРВОЙ таблицы, слова вне неё, строки остальных таблиц).
+
+    Первая таблица — как и раньше (на ней построены все контрольные документы). Остальные
+    таблицы страницы отдаём отдельно: у счёта на оплату первой идёт таблица с банковскими
+    реквизитами, а товарная — второй; какая из таблиц товарная, решает разбор по шапке
+    («Товары / Кол-во / Цена / Сумма»), а не геометрия: она слепа к смыслу."""
+    all_words = page.extract_words(x_tolerance=RECOMMENDED_X_TOLERANCE)
+
+    def _norm(w) -> Word:
+        return Word(text=w["text"], x0=w["x0"], top=w["top"], x1=w["x1"],
+                    bottom=w["bottom"], page_number=page_number)
+
+    tables = page.find_tables()
+    if not tables:
+        return [], [_norm(w) for w in all_words], []
+
+    rows, boxes = _table_rows_and_boxes(tables[0], all_words)
+    alt = []
+    for extra in tables[1:]:
+        alt_rows, _ = _table_rows_and_boxes(extra, all_words)
+        if alt_rows:
+            alt.append(alt_rows)
+    return rows, [_norm(w) for w in all_words if not _in_boxes(w, boxes)], alt
+
+
+def extract_table_and_header_words(page, page_number: int) -> tuple[list[list[str | None]], list[Word]]:
+    """
+    Возвращает (текстовые строки ХОРОШИХ рядов первой таблицы, слова вне таблицы).
+
+    Хороший ряд — плотность непустых ячеек >= ROW_DENSITY_THRESHOLD;
+    мусорные ряды (НФ-727: 1 ячейка из 10 со всем текстом шапки) исключаются
+    и из таблицы, и из вычитания — их слова остаются в "вне таблицы".
+    Текст ячеек — только через extract_table_text (x_tolerance).
+    Прочие таблицы страницы: extract_page_tables.
+    """
+    rows, leftover, _ = extract_page_tables(page, page_number)
+    return rows, leftover

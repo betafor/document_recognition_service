@@ -16,6 +16,7 @@ from app.models import DocumentKind
 DEFAULT_HEADER_KEYWORDS = {
     "кіл-сть", "кількість", "од.", "ціна", "сума", "товар", "найменування",
     "штрихкод", "код",
+    "кол-во", "количество", "цена", "сумма", "наименование",      # ru (счёт на оплату, расходная)
     "ilość", "ilosc", "cena", "nazwa", "wartość", "wartosc",      # pl
 }
 DEFAULT_FOOTER_KEYWORDS = {"всього", "усього", "разом", "итого", "всего", "razem", "w tym"}
