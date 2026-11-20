@@ -24,7 +24,7 @@ docker compose -f compose.prod.yaml build
 docker compose -f compose.prod.yaml run --rm document-recognition python -m scripts.check_db
 docker compose -f compose.prod.yaml run --rm document-recognition python -m scripts.apply_schema
 docker compose -f compose.prod.yaml up -d
-curl http://localhost:8000/health   # {"status":"ok"}
+curl http://localhost:8001/health   # {"status":"ok"}; порт = APP_PORT из .env
 ```
 
 ## Токен клиента
@@ -44,8 +44,8 @@ docker compose -f compose.prod.yaml up -d
 задачи (`PROCESSING` дольше `STALE_PROCESSING_MINUTES`) воркер вернёт в очередь сам.
 
 ## Сеть и безопасность
-- Порт по умолчанию 8000 на всех интерфейсах (`APP_PORT`, `APP_BIND` в `.env` или окружении). Сервис сам по HTTPS не отдаёт.
-  - Сервер 1С и сервис в одной внутренней сети или по VPN, порт наружу не открыт: достаточно `http://адрес:8000`.
+- Порт снаружи задаётся `APP_PORT`, адрес привязки — `APP_BIND` (в `.env`). По умолчанию 8000 на всех интерфейсах; на нашем сервере `APP_PORT=8001`, `APP_BIND=10.3.1.25` (внутри контейнера сервис всегда на 8000). Сервис сам по HTTPS не отдаёт.
+  - Сервер 1С и сервис в одной внутренней сети или по VPN, порт наружу не открыт: достаточно `http://адрес:порт` (у нас `http://10.3.1.25:8001`).
   - 1С обращается через интернет: HTTP нельзя, в нём идут токен и документы поставщиков. Нужен обратный прокси с TLS;
     тогда сервис слушает только его (`APP_BIND=127.0.0.1`), а 1С ходит на `https://...` (порт 443).
 - `.env` с паролем БД лежит только на сервере, в git и в образ не попадает.
