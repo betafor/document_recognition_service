@@ -1,0 +1,212 @@
+{
+  "$defs": {
+    "ContainerSource": {
+      "description": "Where the container came from. All keys are always present.",
+      "properties": {
+        "extractor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the extractor, e.g. 'pdfplumber'; null if unknown.",
+          "title": "Extractor"
+        },
+        "file_class": {
+          "$ref": "#/$defs/DocumentClass",
+          "description": "Class of the source file (not the business document type)."
+        },
+        "page_count": {
+          "description": "Number of pages (sheets); equals the length of `pages`.",
+          "title": "Page Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "extractor",
+        "file_class",
+        "page_count"
+      ],
+      "title": "ContainerSource",
+      "type": "object"
+    },
+    "DocumentClass": {
+      "description": "Class of the source file, detected by the controller manager.",
+      "enum": [
+        "digital_pdf",
+        "scanned_image",
+        "office_document",
+        "customs_declaration",
+        "unknown"
+      ],
+      "title": "DocumentClass",
+      "type": "string"
+    },
+    "ExtractedPage": {
+      "description": "One page (sheet) of the source file, the same for PDF, Excel, Word and OCR.",
+      "properties": {
+        "page_number": {
+          "description": "Page number, starting from 1.",
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "tables": {
+          "default": [],
+          "description": "All tables of the page in reading order. No table is marked as the main one.",
+          "items": {
+            "$ref": "#/$defs/ExtractedTable"
+          },
+          "title": "Tables",
+          "type": "array"
+        },
+        "text_lines": {
+          "default": [],
+          "description": "Text of the page outside the tables, one string per printed line (headings, requisites, footers). Not goods lines.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Text Lines",
+          "type": "array"
+        },
+        "words": {
+          "default": [],
+          "description": "The same text as words with coordinates; optional diagnostics for PDF/OCR, may be empty (Excel and Word have no coordinates).",
+          "items": {
+            "$ref": "#/$defs/Word"
+          },
+          "title": "Words",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "tables",
+        "text_lines",
+        "words"
+      ],
+      "title": "ExtractedPage",
+      "type": "object"
+    },
+    "ExtractedTable": {
+      "description": "One table of a page.",
+      "properties": {
+        "rows": {
+          "default": [],
+          "description": "Table rows; a cell is text, or null for an empty or merged cell.",
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "title": "ExtractedTable",
+      "type": "object"
+    },
+    "Word": {
+      "description": "A word with its box on the page: points, origin at the top-left corner of the page.",
+      "properties": {
+        "bottom": {
+          "description": "Bottom edge, measured from the top of the page.",
+          "title": "Bottom",
+          "type": "number"
+        },
+        "confidence": {
+          "default": 1.0,
+          "description": "Recognition confidence 0..1; 1 for digital text.",
+          "title": "Confidence",
+          "type": "number"
+        },
+        "page_number": {
+          "description": "Page number, starting from 1.",
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "top": {
+          "description": "Top edge, measured from the top of the page.",
+          "title": "Top",
+          "type": "number"
+        },
+        "x0": {
+          "description": "Left edge.",
+          "title": "X0",
+          "type": "number"
+        },
+        "x1": {
+          "description": "Right edge.",
+          "title": "X1",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bottom",
+        "confidence",
+        "page_number",
+        "text",
+        "top",
+        "x0",
+        "x1"
+      ],
+      "title": "Word",
+      "type": "object"
+    }
+  },
+  "$id": "urn:drs:drs.document:1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Container `drs.document`: the common JSON form of a document, produced by any file reader.\nAll keys are always present; a missing value is null or [].",
+  "properties": {
+    "pages": {
+      "default": [],
+      "description": "Pages in order.",
+      "items": {
+        "$ref": "#/$defs/ExtractedPage"
+      },
+      "title": "Pages",
+      "type": "array"
+    },
+    "schema": {
+      "default": "drs.document",
+      "description": "Always 'drs.document'.",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "description": "Semantic version of this schema.",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/ContainerSource"
+    }
+  },
+  "required": [
+    "pages",
+    "schema",
+    "schema_version",
+    "source"
+  ],
+  "title": "drs.document 1.0",
+  "type": "object"
+}

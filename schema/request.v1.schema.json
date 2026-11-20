@@ -1,0 +1,74 @@
+{
+  "$defs": {
+    "RequestFile": {
+      "properties": {
+        "data_base64": {
+          "description": "The file content, Base64. Line breaks are allowed.",
+          "minLength": 4,
+          "title": "Data Base64",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Original file name; informational, may be null.",
+          "title": "Name"
+        }
+      },
+      "required": [
+        "data_base64"
+      ],
+      "title": "RequestFile",
+      "type": "object"
+    }
+  },
+  "$id": "urn:drs:drs.request:1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Request `drs.request`: send one document for recognition (POST /documents, JSON).",
+  "properties": {
+    "client_ref": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Your own reference (for example, the GUID of your document). Returned as is in the result meta.",
+      "title": "Client Ref"
+    },
+    "file": {
+      "$ref": "#/$defs/RequestFile"
+    },
+    "schema": {
+      "description": "Always 'drs.request'.",
+      "pattern": "^drs\\.request$",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Semantic version of this schema, 1.x.",
+      "pattern": "^1\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "file"
+  ],
+  "title": "drs.request 1.0",
+  "type": "object"
+}

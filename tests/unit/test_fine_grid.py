@@ -57,7 +57,7 @@ def test_fine_grid_rows_are_not_thrown_away():
                           ("2", "A-2", "Mask disposable", "100", "pak", "72.50"),
                           ("3", "A-3", "Bags sterile", "5", "pak", "1477.80")])
     doc = PdfDigitalController().extract(pdf)
-    rows = doc.pages[0].table_rows
+    rows = doc.pages[0].tables[0].rows
     assert len(rows) == 4                                     # шапка + 3 строки тела, а не 0
     assert [c for c in rows[0] if c][:3] == ["N", "Artykul", "Tovar"]   # заголовок собран из осколков
 
@@ -69,7 +69,7 @@ def test_fine_grid_rows_are_not_thrown_away():
 def test_single_row_under_fine_grid_header_is_kept():
     """Документ на одну услугу: одна строка данных под шапкой из осколков."""
     doc = PdfDigitalController().extract(_fine_grid_pdf([("1", "", "Logistics", "22", "sht", "2989.00")]))
-    rows = doc.pages[0].table_rows
+    rows = doc.pages[0].tables[0].rows
     assert len(rows) == 2 and rows[1][2] == "Logistics" and rows[1][6] == "65758.0"
 
 

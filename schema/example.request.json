@@ -1,0 +1,9 @@
+{
+  "schema": "drs.request",
+  "schema_version": "1.0",
+  "file": {
+    "name": "invoice.pdf",
+    "data_base64": "JVBERi0xLjQKJcOkw7zDtsOf"
+  },
+  "client_ref": "00000000-0000-4000-8000-000000000001"
+}

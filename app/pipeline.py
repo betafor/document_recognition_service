@@ -5,9 +5,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.geometry import cluster_words_into_lines
 from app.header import HeaderExtractor
-from app.models import ColumnRole, DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine
+from app.models import ColumnRole, DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine, Word
 from app.patterns.column_patterns import LAYOUT_NAME_TO_ROLE
 from app.patterns.document_kind_patterns import KIND_MARKERS, MIN_MATCHES
 from app.semantics import (
@@ -39,7 +38,10 @@ class ParseResult:
 def classify_kind(doc: ExtractedDocument) -> DocumentKind:
     """Шаг 5: вид по "куче" слов вне таблиц (+ число страниц и таблиц)."""
     heap = [w for page in doc.pages for w in page.words]
-    table_count = sum(1 for p in doc.pages if p.table_rows)
+    if not heap:       # формат без координат (Excel/Word): только строки текста
+        heap = [Word(text=line, x0=0, top=0, x1=0, bottom=0, page_number=p.page_number)
+                for p in doc.pages for line in p.text_lines]
+    table_count = sum(1 for p in doc.pages if any(t.rows for t in p.tables))
     return DocumentKindClassifier().classify(
         heap, KIND_MARKERS, MIN_MATCHES, page_count=len(doc.pages), table_count=table_count
     )
@@ -48,7 +50,7 @@ def classify_kind(doc: ExtractedDocument) -> DocumentKind:
 def parse_extracted(doc: ExtractedDocument) -> ParseResult:
     kind = classify_kind(doc)
     config = DOCUMENT_TYPE_CONFIGS.get(kind, DEFAULT_CONFIG)
-    pages_rows = [p.table_rows for p in doc.pages]
+    pages_rows = [_first_table(p) for p in doc.pages]
     table_count = sum(1 for rows in pages_rows if rows)
 
     if config.fixed_column_layout:
@@ -71,8 +73,9 @@ def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[
     classifier = TableClassifier()
     picked = []
     for page in doc.pages:
-        chosen = page.table_rows
-        for rows in [page.table_rows, *page.alt_tables]:
+        chosen = _first_table(page)
+        for table in page.tables:
+            rows = table.rows
             if rows and classifier.find_header_row_in_cells(rows, tp["header_keywords"], tp["min_score"]) is not None:
                 chosen = rows
                 break
@@ -80,14 +83,14 @@ def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[
     return picked
 
 
+def _first_table(page) -> list[list[str | None]]:
+    return page.tables[0].rows if page.tables else []
+
+
 def _text_lines(doc: ExtractedDocument) -> list[str]:
     """Весь текст вне таблиц, строками, страница за страницей (реквизиты ищем
     по ВСЕМУ документу, в том числе после таблицы)."""
-    return [
-        " ".join(w.text for w in line)
-        for page in doc.pages
-        for line in cluster_words_into_lines(page.words)
-    ]
+    return [line for page in doc.pages for line in page.text_lines]
 
 
 _SIDE_MAX_COLUMNS = 3     # «боковая» страница — узкая: одна-две колонки (чаще всего «Сума»)

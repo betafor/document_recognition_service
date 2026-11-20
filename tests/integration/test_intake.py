@@ -30,10 +30,10 @@ def _run(coro_fn):
     async def wrapper():
         from app.db import AsyncSessionLocal, engine
         from app.main import app
-        from app.models import ApiKeyORM, ConfirmationLogORM, ConfirmedLinkORM, TaskORM
+        from app.models import ApiKeyORM, ConfirmationLogORM, ConfirmedLinkORM, NomenclatureORM, TaskORM
 
         async def cleanup(session):
-            for model in (ConfirmationLogORM, ConfirmedLinkORM):
+            for model in (ConfirmationLogORM, ConfirmedLinkORM, NomenclatureORM):
                 await session.execute(delete(model).where(model.database_id.like("it-tenant-%")))
             await session.execute(delete(TaskORM).where(TaskORM.database_id.like("it-tenant-%")))
             await session.execute(delete(ApiKeyORM).where(ApiKeyORM.database_id.like("it-tenant-%")))
@@ -72,7 +72,7 @@ def test_submit_then_poll_and_same_file_returns_same_task():
 
         poll = await client.get(f"/tasks/{task_id}", headers=_auth(TOKEN_A))
         assert poll.status_code == 200
-        assert poll.json()["status"] == "ACCEPTED" and "result" not in poll.json()  # нет результата -> нет ключа
+        assert poll.json()["status"] == "ACCEPTED" and poll.json()["result"] is None  # нет результата -> null, ключ на месте
     _run(body)
 
 
@@ -112,7 +112,7 @@ def test_unsupported_format_is_rejected_as_task_without_storing_file():
         assert r.status_code == 202 and r.json()["status"] == "REJECTED_UNSUPPORTED_FORMAT"
         async with session_factory() as s:
             task = (await s.execute(select(TaskORM).where(TaskORM.task_id == r.json()["task_id"]))).scalar_one()
-        assert task.file_bytes is None and "office_document" in task.error_message
+        assert task.file_bytes is None and "unknown" in task.error_message
     _run(body)
 
 

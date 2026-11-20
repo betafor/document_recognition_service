@@ -18,7 +18,7 @@ from app.models import (
     DocumentReceiptRequest,
     MatchStatus,
     ReceiptResponse,
-    TableRow,
+    ResultRow,
     TaskORM,
     TaskStatus,
     TenantSettingsORM,
@@ -32,23 +32,29 @@ log = logging.getLogger("lifecycle")
 _PENDING = (TaskStatus.ACCEPTED.value, TaskStatus.PROCESSING.value)
 
 
+# Форматы, которые умеем разбирать (остальные -> REJECTED_UNSUPPORTED_FORMAT).
+SUPPORTED_CLASSES = {DocumentClass.DIGITAL_PDF_INVOICE_LIKE, DocumentClass.OFFICE_DOCUMENT}
+
+
 def compute_file_hash(file_bytes: bytes) -> str:
     return hashlib.sha256(file_bytes).hexdigest()
 
 
-def resolve_final_status(rows: list[TableRow]) -> TaskStatus:
+def resolve_final_status(rows: list[ResultRow]) -> TaskStatus:
     if any(r.match_status in (MatchStatus.NEW_ITEM, MatchStatus.SUSPICIOUS) for r in rows):
         return TaskStatus.SUCCESS_WITH_GAPS
     return TaskStatus.SUCCESS
 
 
 def strip_raw_names(result: dict) -> dict:
-    """Копия результата без raw_name во всех строках. Остальное (номера, количества,
-    суммы, item_guid, шапка) не трогаем: пакет уже лежит в регистре 1С, а имя —
-    единственное, что нужно было сервису для связки и что мы обещали не хранить вечно."""
+    """Копия результата с raw_name = null во всех строках (ключ остаётся: форма не меняется).
+    Остальное (номера, количества, суммы, item_guid, шапка) не трогаем: пакет уже лежит в
+    регистре 1С, а имя — единственное, что нужно было сервису для связки и что мы обещали
+    не хранить вечно."""
     out = copy.deepcopy(result)
-    for row in (out.get("payload") or {}).get("table_part") or []:
-        row.pop("raw_name", None)
+    for row in out.get("goods_rows") or []:
+        if "raw_name" in row:
+            row["raw_name"] = None
     return out
 
 
@@ -95,6 +101,7 @@ async def accept_upload(
     database_id: str,
     file_bytes: bytes,
     document_class: DocumentClass,
+    client_ref: str | None = None,
 ) -> TaskORM:
     """
     Принять файл и вернуть задачу.
@@ -114,11 +121,12 @@ async def accept_upload(
     if existing is not None:
         return existing
 
-    supported = document_class == DocumentClass.DIGITAL_PDF_INVOICE_LIKE
+    supported = document_class in SUPPORTED_CLASSES
     task = TaskORM(
         task_id=uuid4(),
         database_id=database_id,
         file_hash=file_hash,
+        client_ref=client_ref,
         status=(TaskStatus.ACCEPTED if supported else TaskStatus.REJECTED_UNSUPPORTED_FORMAT).value,
         error_message=None if supported else f"Unsupported document class: {document_class.value}",
         file_bytes=file_bytes if supported else None,
@@ -169,7 +177,7 @@ async def apply_receipt(
     task = await get_task(session, database_id, task_id)
     if task is None:
         raise TaskNotFound
-    if not task.result_json:
+    if not task.result_json or "goods_rows" not in task.result_json:   # нет результата (или он старого формата)
         raise ResultNotReady
     if task.anonymized_at is not None:
         raise ReceiptTooLate        # названия уже стёрты по сроку хранения: связку собрать не из чего
@@ -178,7 +186,7 @@ async def apply_receipt(
     if task.receipt_hash == receipt_hash:
         return ReceiptResponse(applied=0, skipped=len(body.rows), duplicate=True)
 
-    names = {r["row_id"]: r["raw_name"] for r in task.result_json["payload"]["table_part"]}
+    names = {r["row_id"]: r["raw_name"] for r in task.result_json["goods_rows"]}
     confirmer = body.editor or body.author          # отвечает тот, кто провёл последним
     applied = skipped = 0
     seen: set[UUID] = set()
@@ -228,4 +236,4 @@ async def apply_receipt(
     if rejected:
         log.warning("receipt task=%s db=%s doc=%s: rejected row_id %s",
                     task_id, database_id, body.document_key, [str(r) for r in rejected[:10]])
-    return ReceiptResponse(applied=applied, skipped=skipped, rejected_row_ids=rejected or None)
+    return ReceiptResponse(applied=applied, skipped=skipped, rejected_row_ids=rejected)

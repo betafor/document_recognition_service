@@ -39,8 +39,5 @@ def test_document_without_goods_table_gives_no_lines():
     """Страница-титул ТТН без товарной таблицы: строк нет, ошибки нет
     (воркер превратит пустой результат в понятный ERROR)."""
     from app.models import DocumentClass, ExtractedDocument, ExtractedPage
-    doc = ExtractedDocument(
-        source_document_class=DocumentClass.DIGITAL_PDF_INVOICE_LIKE,
-        pages=[ExtractedPage(page_number=0)],
-    )
+    doc = ExtractedDocument.build(DocumentClass.DIGITAL_PDF_INVOICE_LIKE, [ExtractedPage(page_number=1)])
     assert parse_extracted(doc).lines == []

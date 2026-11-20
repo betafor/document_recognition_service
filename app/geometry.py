@@ -187,41 +187,28 @@ def _table_rows_and_boxes(table, all_words) -> tuple[list[list[str | None]], lis
     return [text for _, text in good], boxes
 
 
-def extract_page_tables(page, page_number: int):
-    """Страница -> (строки ПЕРВОЙ таблицы, слова вне неё, строки остальных таблиц).
+def extract_page_tables(page, number: int):
+    """Страница -> (список таблиц — строки каждой, в порядке чтения; слова вне ВСЕХ таблиц).
 
-    Первая таблица — как и раньше (на ней построены все контрольные документы). Остальные
-    таблицы страницы отдаём отдельно: у счёта на оплату первой идёт таблица с банковскими
-    реквизитами, а товарная — второй; какая из таблиц товарная, решает разбор по шапке
-    («Товары / Кол-во / Цена / Сумма»), а не геометрия: она слепа к смыслу."""
+    Какая таблица товарная, геометрия не решает (она слепа к смыслу): это делает разбор
+    по шапке («Товары / Кол-во / Цена / Сумма»). У счёта на оплату первой идёт таблица
+    банковских реквизитов, а товарная — следом. Таблицы без хороших строк пропускаются."""
     all_words = page.extract_words(x_tolerance=RECOMMENDED_X_TOLERANCE)
 
     def _norm(w) -> Word:
         return Word(text=w["text"], x0=w["x0"], top=w["top"], x1=w["x1"],
-                    bottom=w["bottom"], page_number=page_number)
+                    bottom=w["bottom"], page_number=number)
 
-    tables = page.find_tables()
-    if not tables:
-        return [], [_norm(w) for w in all_words], []
-
-    rows, boxes = _table_rows_and_boxes(tables[0], all_words)
-    alt = []
-    for extra in tables[1:]:
-        alt_rows, _ = _table_rows_and_boxes(extra, all_words)
-        if alt_rows:
-            alt.append(alt_rows)
-    return rows, [_norm(w) for w in all_words if not _in_boxes(w, boxes)], alt
+    tables, boxes = [], []
+    for table in page.find_tables():
+        rows, table_boxes = _table_rows_and_boxes(table, all_words)
+        if rows:
+            tables.append(rows)
+            boxes += table_boxes
+    return tables, [_norm(w) for w in all_words if not _in_boxes(w, boxes)]
 
 
 def extract_table_and_header_words(page, page_number: int) -> tuple[list[list[str | None]], list[Word]]:
-    """
-    Возвращает (текстовые строки ХОРОШИХ рядов первой таблицы, слова вне таблицы).
-
-    Хороший ряд — плотность непустых ячеек >= ROW_DENSITY_THRESHOLD;
-    мусорные ряды (НФ-727: 1 ячейка из 10 со всем текстом шапки) исключаются
-    и из таблицы, и из вычитания — их слова остаются в "вне таблицы".
-    Текст ячеек — только через extract_table_text (x_tolerance).
-    Прочие таблицы страницы: extract_page_tables.
-    """
-    rows, leftover, _ = extract_page_tables(page, page_number)
-    return rows, leftover
+    """Совместимость: (строки ПЕРВОЙ таблицы, слова вне таблиц). Все таблицы — extract_page_tables."""
+    tables, leftover = extract_page_tables(page, page_number)
+    return (tables[0] if tables else []), leftover

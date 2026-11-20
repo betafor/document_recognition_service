@@ -1,6 +1,6 @@
 """Pydantic-схемы + SQLAlchemy ORM.
 
-Контракты между слоями пайплайна (Raw Matrix JSON, DocumentResultEnvelope)
+Контракты между слоями пайплайна (Raw Matrix JSON, контейнер drs.document, результат drs.result)
 и таблицы БД (tasks, nomenclature, tenant_settings, api_keys). Тела
 методов/бизнес-логика здесь не живут — только структуры данных.
 """
@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import Enum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sqlalchemy import (
     BigInteger,
@@ -67,21 +67,22 @@ class ColumnRole(str, Enum):
 
 
 class DocumentClass(str, Enum):
-    """Формат файла — определяется controller_manager (Этап 1 пайплайна)."""
-    DIGITAL_PDF_INVOICE_LIKE = "digital_pdf_invoice_like"
-    SCANNED_IMAGE = "scanned_image_stub"
-    OFFICE_DOCUMENT = "office_document_stub"
-    CUSTOMS_DECLARATION = "customs_declaration_stub"
+    """Class of the source file, detected by the controller manager."""
+    DIGITAL_PDF_INVOICE_LIKE = "digital_pdf"
+    SCANNED_IMAGE = "scanned_image"
+    OFFICE_DOCUMENT = "office_document"
+    CUSTOMS_DECLARATION = "customs_declaration"
     UNKNOWN = "unknown"
 
 
 class DocumentKind(str, Enum):
-    """Бизнес-вид документа — определяется ПОСЛЕ DocumentClass."""
-    NAKLADNA = "nakladna"
-    ACT = "act"
-    TTN = "ttn"
-    RAKHUNOK = "rakhunok"
-    UNKNOWN = "unknown_kind"
+    """Business type of the document, detected after the file class."""
+    # Значения — часть публичного контракта drs.result: английские, без транслита.
+    NAKLADNA = "delivery_note"        # накладная (прибуткова, видаткова, faktura, paragon)
+    ACT = "service_act"               # акт виконаних робіт
+    TTN = "transport_waybill"         # товарно-транспортна накладна
+    RAKHUNOK = "payment_invoice"      # рахунок / счёт на оплату
+    UNKNOWN = "unknown"
 
 
 # =====================================================================
@@ -89,30 +90,77 @@ class DocumentKind(str, Enum):
 # =====================================================================
 
 class Word(BaseModel):
+    """A word with its box on the page: points, origin at the top-left corner of the page."""
     text: str
-    x0: float
-    top: float
-    x1: float
-    bottom: float
-    page_number: int
-    confidence: float = 1.0
+    x0: float = Field(description="Left edge.")
+    top: float = Field(description="Top edge, measured from the top of the page.")
+    x1: float = Field(description="Right edge.")
+    bottom: float = Field(description="Bottom edge, measured from the top of the page.")
+    page_number: int = Field(description="Page number, starting from 1.")
+    confidence: float = Field(default=1.0, description="Recognition confidence 0..1; 1 for digital text.")
+
+
+CONTAINER_SCHEMA = "drs.document"
+CONTAINER_SCHEMA_VERSION = "1.0"
+
+# Контейнер — публичный контракт: имена ключей и описания в схеме ТОЛЬКО на английском,
+# без двусмысленных слов. Русские пояснения — в комментариях здесь, в схему они не попадают.
+#   * text_lines — строки ТЕКСТА страницы вне таблиц (не «строки товаров»: те называются rows
+#     внутри таблицы и lines в ParsedLine результата);
+#   * file_class — класс исходного ФАЙЛА (PDF, офисный документ...), не вид бизнес-документа.
+
+
+class ContainerSource(BaseModel):
+    """Where the container came from. All keys are always present."""
+    file_class: DocumentClass = Field(description="Class of the source file (not the business document type).")
+    page_count: int = Field(description="Number of pages (sheets); equals the length of `pages`.")
+    extractor: str | None = Field(default=None, description="Name of the extractor, e.g. 'pdfplumber'; null if unknown.")
+
+
+class ExtractedTable(BaseModel):
+    """One table of a page."""
+    rows: list[list[str | None]] = Field(
+        default=[], description="Table rows; a cell is text, or null for an empty or merged cell.")
 
 
 class ExtractedPage(BaseModel):
-    """Страница (лист) после шагов 1-4 пайплайна: таблица вынута, слова
-    таблицы вычтены. Одинаково для PDF/Excel/Word — форматный слой делает
-    ровно один шаг (файл -> ExtractedDocument), всё дальше слепо к формату.
-    Несколько таблиц на странице: table_rows — первая (на ней построены контрольные
-    документы), alt_tables — остальные; какая из них товарная, решает разбор по шапке."""
-    page_number: int
-    table_rows: list[list[str | None]] = []
-    alt_tables: list[list[list[str | None]]] = []
-    words: list[Word] = []          # текст вне таблицы: шапка, подвал, реквизиты
+    """One page (sheet) of the source file, the same for PDF, Excel, Word and OCR."""
+    page_number: int = Field(description="Page number, starting from 1.")
+    tables: list[ExtractedTable] = Field(
+        default=[], description="All tables of the page in reading order. No table is marked as the main one.")
+    text_lines: list[str] = Field(
+        default=[], description="Text of the page outside the tables, one string per printed line "
+                                "(headings, requisites, footers). Not goods lines.")
+    words: list[Word] = Field(
+        default=[], description="The same text as words with coordinates; optional diagnostics for PDF/OCR, "
+                                "may be empty (Excel and Word have no coordinates).")
 
 
 class ExtractedDocument(BaseModel):
-    source_document_class: DocumentClass
-    pages: list[ExtractedPage]
+    """Container `drs.document`: the common JSON form of a document, produced by any file reader.
+    All keys are always present; a missing value is null or []."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_name: str = Field(default=CONTAINER_SCHEMA, alias="schema", description="Always 'drs.document'.")
+    schema_version: str = Field(default=CONTAINER_SCHEMA_VERSION, description="Semantic version of this schema.")
+    source: ContainerSource
+    pages: list[ExtractedPage] = Field(default=[], description="Pages in order.")
+
+    @model_validator(mode="after")
+    def _page_count_matches(self):
+        if self.source.page_count != len(self.pages):
+            raise ValueError(f"source.page_count={self.source.page_count}, а страниц {len(self.pages)}")
+        return self
+
+    @classmethod
+    def build(cls, file_class: DocumentClass, pages: list[ExtractedPage],
+              extractor: str | None = None) -> "ExtractedDocument":
+        return cls(source=ContainerSource(file_class=file_class, page_count=len(pages),
+                                          extractor=extractor), pages=pages)
+
+    def to_json_dict(self) -> dict:
+        """JSON-вид по стандарту: ключ `schema`, все ключи на месте (null не выбрасываем)."""
+        return self.model_dump(mode="json", by_alias=True)
 
 
 class RawMatrixDocument(BaseModel):
@@ -138,31 +186,13 @@ class DocumentHeader(BaseModel):
     recognized_identifiers: list[RecognizedIdentifier] = []
 
 
-class TableRow(BaseModel):
-    # row_id выдаём МЫ, 1С возвращает его в квитанции /resolved как есть —
-    # так строки не путаются, даже если порядок/нумерация изменились.
-    row_id: UUID = Field(default_factory=uuid4)
-    line_number: int
-    raw_name: str
-    unit_code: str | None
-    unit: str | None = None          # единица как напечатана («шт», «кг»); unit_code — её код
-    vat_rate: str | None
-    quantity: float | None = None   # у части строк (услуги, мусорные) количества нет
-    price: float | None = None
-    amount: float | None = None
-    match_status: MatchStatus
-    item_guid: UUID | None
-    confidence: float
-    suggestions: list[UUID] = []
-
-
 # =====================================================================
 # Итоговый бизнес-пакет (Этап 5, контракт для 1С)
 # =====================================================================
 
 class ParsedLine(BaseModel):
     """Строка, ИЗВЛЕЧЁННАЯ из таблицы, ещё до сопоставления с номенклатурой.
-    Отделена от TableRow намеренно: у TableRow match_status/confidence
+    Отделена от ResultRow намеренно: у ResultRow match_status/confidence
     обязательны, а на этом этапе матчинга ещё не было — подставлять туда
     заглушку NewItem было бы враньём (неопознанное != не искали)."""
     line_number: int
@@ -175,22 +205,87 @@ class ParsedLine(BaseModel):
     amount: float | None = None
 
 
-class DocumentPayload(BaseModel):
-    header: DocumentHeader
-    table_part: list[TableRow]
+# Публичный контракт `drs.result` (ответ сервиса для 1С): имена ключей и описания в схеме
+# ТОЛЬКО на английском, без двусмысленных слов; ВСЕ ключи присутствуют всегда
+# (нет значения -> null или []). Схема: schema/result.v1.schema.json.
+#   * goods_rows — строки ТОВАРОВ документа (не «строки текста» контейнера);
+#   * row_number — номер строки, как напечатан в документе;
+#   * row_id — наш идентификатор строки: 1С возвращает его в квитанции как есть.
+
+RESULT_SCHEMA = "drs.result"
+RESULT_SCHEMA_VERSION = "1.0"
 
 
-class TechnicalHeader(BaseModel):
-    schema_version: str = "1.0"
-    database_id: str
-    document_type: str | None
-    timestamp: datetime
-    status: TaskStatus
+class ResultMeta(BaseModel):
+    """Technical data of the processing."""
+    database_id: str = Field(description="Tenant (client database) identifier, taken from the access token.")
+    status: TaskStatus = Field(description="Final status of the task.")
+    created_at: datetime = Field(description="When the result was produced, ISO 8601 with time zone.")
+    client_ref: str | None = Field(
+        description="The client's own reference sent with the request, returned as is; null if none was sent.")
 
 
-class DocumentResultEnvelope(BaseModel):
-    technical_header: TechnicalHeader
-    payload: DocumentPayload | None
+class ResultIdentifier(BaseModel):
+    """A tax or bank identifier found in the document, as printed."""
+    type: str = Field(description="Identifier type, e.g. EDRPOU, IPN, DRFO, NIP, IBAN, MFO.")
+    value: str = Field(description="The value as printed.")
+    source_text: str = Field(description="The printed text around the value; helps to tell the sides apart.")
+
+
+class ResultDocument(BaseModel):
+    """Header data of the recognized document."""
+    kind: DocumentKind = Field(description="Business type of the document.")
+    number: str | None = Field(description="Document number as printed; null if not found.")
+    date: str | None = Field(description="Document date, YYYY-MM-DD; null if not found.")
+    seller_name: str | None = Field(description="Seller name as printed; null if not found.")
+    identifiers: list[ResultIdentifier] = Field(description="Identifiers found in the document; [] if none.")
+
+
+class ResultRow(BaseModel):
+    """One goods row of the document, with the matching outcome."""
+    # row_id выдаём МЫ, 1С возвращает его в квитанции /resolved как есть —
+    # так строки не путаются, даже если порядок/нумерация изменились.
+    row_id: UUID = Field(default_factory=uuid4, description="Our identifier of the row; send it back in the receipt.")
+    row_number: int = Field(description="Row number as printed in the document.")
+    raw_name: str | None = Field(
+        description="Goods name as printed; null after the retention period, when names are erased.")
+    unit: str | None = Field(default=None, description="Unit of measure as printed, e.g. 'pcs', 'kg'; null if absent.")
+    unit_code: str | None = Field(default=None, description="Code of the unit of measure, if printed; otherwise null.")
+    vat_rate: str | None = Field(default=None, description="VAT rate as printed, e.g. '20%'; null if absent.")
+    quantity: float | None = Field(default=None, description="Quantity as printed; null if absent.")
+    price: float | None = Field(default=None, description="Unit price as printed; null if absent.")
+    amount: float | None = Field(default=None, description="Row amount as printed; null if absent.")
+    match_status: MatchStatus = Field(description="Outcome of matching with the client's nomenclature.")
+    item_guid: UUID | None = Field(default=None, description="Matched nomenclature item; null unless matched.")
+    confidence: float = Field(description="Matching confidence 0..1; 0 when nothing was matched.")
+    suggested_item_guids: list[UUID] = Field(default=[], description="Candidate items for the operator; [] if none.")
+
+
+class DocumentResult(BaseModel):
+    """Result `drs.result`: the recognized document for 1C. All keys are always present."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_name: str = Field(default=RESULT_SCHEMA, alias="schema", description="Always 'drs.result'.")
+    schema_version: str = Field(default=RESULT_SCHEMA_VERSION, description="Semantic version of this schema.")
+    meta: ResultMeta
+    document: ResultDocument
+    goods_rows: list[ResultRow] = Field(description="Goods rows in document order.")
+
+    def to_json_dict(self) -> dict:
+        return self.model_dump(mode="json", by_alias=True)
+
+
+def build_result(database_id: str, status: TaskStatus, kind: DocumentKind, header: DocumentHeader,
+                 rows: list[ResultRow], created_at: datetime, client_ref: str | None = None) -> DocumentResult:
+    """Внутренний DocumentHeader/ParsedLine -> публичный контракт."""
+    return DocumentResult(
+        meta=ResultMeta(database_id=database_id, status=status, created_at=created_at, client_ref=client_ref),
+        document=ResultDocument(
+            kind=kind, number=header.doc_number, date=header.doc_date, seller_name=header.raw_seller_name,
+            identifiers=[ResultIdentifier(type=i.type, value=i.value, source_text=i.context)
+                         for i in header.recognized_identifiers]),
+        goods_rows=rows,
+    )
 
 
 # =====================================================================
@@ -203,11 +298,12 @@ class TaskAcceptedResponse(BaseModel):
 
 
 class TaskStatusResponse(BaseModel):
-    """Опрос задачи. result заполнен только когда обработка завершена."""
+    """Опрос задачи. Все ключи есть всегда: result — drs.result, когда обработка завершена
+    успешно, иначе null; error_message — текст ошибки или null."""
     task_id: UUID
     status: TaskStatus
-    error_message: str | None = None
-    result: dict | None = None
+    error_message: str | None
+    result: dict | None
 
 
 class RowReceipt(BaseModel):
@@ -223,8 +319,8 @@ class ReceiptResponse(BaseModel):
     skipped: int            # строки без выбора, неизвестный row_id или повтор row_id
     duplicate: bool = False  # та же квитанция уже была применена
     # row_id, которые мы не приняли (чужие/неизвестные или повторные в этой квитанции);
-    # ключа нет, если таких не было
-    rejected_row_ids: list[UUID] | None = None
+    # ключ есть всегда, [] если таких не было
+    rejected_row_ids: list[UUID] = []
 
 
 class DocumentReceiptRequest(BaseModel):
@@ -240,22 +336,78 @@ class DocumentReceiptRequest(BaseModel):
     rows: list[RowReceipt]
 
 
-class NomenclatureSyncRequest(BaseModel):
-    """database_id сюда НЕ входит — резолвится из токена (см. app/auth.py)."""
-    item_guid: UUID
-    item_name: str
-    print_name: str | None = None
-    barcodes: list[str] = []
+# Публичные запросы клиента (1С -> сервис). Входные модели намеренно снисходительны к
+# необязательным полям (можно не присылать), но строги к форме: неверный `schema` -> 422.
+# database_id в теле НЕТ ни в одном запросе — он берётся только из токена (app/auth.py).
+# Схемы: schema/request.v1.schema.json, schema/nomenclature.v1.schema.json.
+
+REQUEST_SCHEMA = "drs.request"
+NOMENCLATURE_SCHEMA = "drs.nomenclature"
+REQUEST_SCHEMA_VERSION = "1.0"
+_VERSION_PATTERN = r"^1\.\d+$"          # принимаем любую 1.x: дополнения без поломки клиента
+MAX_BULK_ITEMS = 5000                    # позиций в одной партии bulk-import
+
+
+class RequestFile(BaseModel):
+    name: str | None = Field(default=None, max_length=300,
+                             description="Original file name; informational, may be null.")
+    data_base64: str = Field(min_length=4, description="The file content, Base64. Line breaks are allowed.")
+
+
+class DocumentRequest(BaseModel):
+    """Request `drs.request`: send one document for recognition (POST /documents, JSON)."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_name: str = Field(alias="schema", pattern=r"^drs\.request$", description="Always 'drs.request'.")
+    schema_version: str = Field(pattern=_VERSION_PATTERN, description="Semantic version of this schema, 1.x.")
+    file: RequestFile
+    client_ref: str | None = Field(
+        default=None, max_length=200,
+        description="Your own reference (for example, the GUID of your document). Returned as is in the result meta.")
+
+
+class NomenclatureItem(BaseModel):
+    """One item of the client's nomenclature."""
+    item_guid: UUID = Field(description="Item identifier in the client's database.")
+    name: str = Field(min_length=1, max_length=2000, description="Item name.")
+    print_name: str | None = Field(default=None, max_length=2000, description="Printed (full) name, if different.")
+    article: str | None = Field(default=None, max_length=200, description="Vendor code (article), if any.")
+    barcodes: list[str] = Field(default=[], max_length=50, description="All barcodes of the item; [] if none.")
+    unit: str | None = Field(default=None, max_length=50, description="Base unit of measure, e.g. 'pcs'.")
+
+    @model_validator(mode="after")
+    def _clean(self) -> "NomenclatureItem":
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("name must not be blank")
+        seen: list[str] = []
+        for b in self.barcodes:
+            b = b.strip()
+            if b and b not in seen:
+                seen.append(b)
+        self.barcodes = seen
+        for attr in ("print_name", "article", "unit"):
+            value = getattr(self, attr)
+            if value is not None:
+                setattr(self, attr, value.strip() or None)
+        return self
 
 
 class NomenclatureBulkImportRequest(BaseModel):
-    """Холодный старт тенанта — массовая начальная загрузка каталога."""
-    items: list[NomenclatureSyncRequest]
+    """Request `drs.nomenclature`: a batch of nomenclature items (POST /nomenclature/bulk-import).
+    An item with a known item_guid is updated, a new one is added; batches are independent."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_name: str = Field(alias="schema", pattern=r"^drs\.nomenclature$", description="Always 'drs.nomenclature'.")
+    schema_version: str = Field(pattern=_VERSION_PATTERN, description="Semantic version of this schema, 1.x.")
+    items: list[NomenclatureItem] = Field(max_length=MAX_BULK_ITEMS)
 
 
-class BulkImportAcceptedResponse(BaseModel):
-    job_id: UUID
+class NomenclatureImportResponse(BaseModel):
+    """Result of a nomenclature import. All keys are always present."""
     items_accepted: int
+    items_created: int
+    items_updated: int
 
 
 class DocumentTypeConfig(BaseModel):
@@ -289,6 +441,7 @@ class TaskORM(Base):
     task_id = Column(PG_UUID, primary_key=True)
     database_id = Column(String(50), nullable=False, index=True)
     document_key = Column(String(100), nullable=True)  # ключ документа в 1С, из квитанции
+    client_ref = Column(String(200), nullable=True)    # собственная метка клиента из запроса, возвращается в meta
     receipt_hash = Column(String(64), nullable=True)   # хэш последней применённой квитанции (повтор -> no-op)
     file_hash = Column(String(64), nullable=False)  # SHA-256 сырых байт файла —
     # защита от повторной отправки того же файла нетерпеливым пользователем
@@ -314,7 +467,10 @@ class NomenclatureORM(Base):
     item_name = Column(Text, nullable=False)
     print_name = Column(Text, nullable=True)
     barcodes = Column(ARRAY(Text), nullable=True)
-    text_vector = Column(Vector(768), nullable=False)
+    article = Column(Text, nullable=True)
+    unit = Column(Text, nullable=True)
+    name_norm = Column(Text, nullable=True)   # normalize_name(item_name): точное совпадение и pg_trgm
+    text_vector = Column(Vector(768), nullable=True)   # пока эмбеддинги не считаются — NULL
     updated_at = Column(TIMESTAMP(timezone=True))
 
 

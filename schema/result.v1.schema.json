@@ -1,0 +1,362 @@
+{
+  "$defs": {
+    "DocumentKind": {
+      "description": "Business type of the document, detected after the file class.",
+      "enum": [
+        "delivery_note",
+        "service_act",
+        "transport_waybill",
+        "payment_invoice",
+        "unknown"
+      ],
+      "title": "DocumentKind",
+      "type": "string"
+    },
+    "MatchStatus": {
+      "enum": [
+        "ExactMatch",
+        "Suspicious",
+        "NewItem"
+      ],
+      "title": "MatchStatus",
+      "type": "string"
+    },
+    "ResultDocument": {
+      "description": "Header data of the recognized document.",
+      "properties": {
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document date, YYYY-MM-DD; null if not found.",
+          "title": "Date"
+        },
+        "identifiers": {
+          "description": "Identifiers found in the document; [] if none.",
+          "items": {
+            "$ref": "#/$defs/ResultIdentifier"
+          },
+          "title": "Identifiers",
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/DocumentKind",
+          "description": "Business type of the document."
+        },
+        "number": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document number as printed; null if not found.",
+          "title": "Number"
+        },
+        "seller_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Seller name as printed; null if not found.",
+          "title": "Seller Name"
+        }
+      },
+      "required": [
+        "date",
+        "identifiers",
+        "kind",
+        "number",
+        "seller_name"
+      ],
+      "title": "ResultDocument",
+      "type": "object"
+    },
+    "ResultIdentifier": {
+      "description": "A tax or bank identifier found in the document, as printed.",
+      "properties": {
+        "source_text": {
+          "description": "The printed text around the value; helps to tell the sides apart.",
+          "title": "Source Text",
+          "type": "string"
+        },
+        "type": {
+          "description": "Identifier type, e.g. EDRPOU, IPN, DRFO, NIP, IBAN, MFO.",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value as printed.",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_text",
+        "type",
+        "value"
+      ],
+      "title": "ResultIdentifier",
+      "type": "object"
+    },
+    "ResultMeta": {
+      "description": "Technical data of the processing.",
+      "properties": {
+        "client_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The client's own reference sent with the request, returned as is; null if none was sent.",
+          "title": "Client Ref"
+        },
+        "created_at": {
+          "description": "When the result was produced, ISO 8601 with time zone.",
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "database_id": {
+          "description": "Tenant (client database) identifier, taken from the access token.",
+          "title": "Database Id",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TaskStatus",
+          "description": "Final status of the task."
+        }
+      },
+      "required": [
+        "client_ref",
+        "created_at",
+        "database_id",
+        "status"
+      ],
+      "title": "ResultMeta",
+      "type": "object"
+    },
+    "ResultRow": {
+      "description": "One goods row of the document, with the matching outcome.",
+      "properties": {
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Row amount as printed; null if absent.",
+          "title": "Amount"
+        },
+        "confidence": {
+          "description": "Matching confidence 0..1; 0 when nothing was matched.",
+          "title": "Confidence",
+          "type": "number"
+        },
+        "item_guid": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Matched nomenclature item; null unless matched.",
+          "title": "Item Guid"
+        },
+        "match_status": {
+          "$ref": "#/$defs/MatchStatus",
+          "description": "Outcome of matching with the client's nomenclature."
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unit price as printed; null if absent.",
+          "title": "Price"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Quantity as printed; null if absent.",
+          "title": "Quantity"
+        },
+        "raw_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Goods name as printed; null after the retention period, when names are erased.",
+          "title": "Raw Name"
+        },
+        "row_id": {
+          "description": "Our identifier of the row; send it back in the receipt.",
+          "format": "uuid",
+          "title": "Row Id",
+          "type": "string"
+        },
+        "row_number": {
+          "description": "Row number as printed in the document.",
+          "title": "Row Number",
+          "type": "integer"
+        },
+        "suggested_item_guids": {
+          "default": [],
+          "description": "Candidate items for the operator; [] if none.",
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Suggested Item Guids",
+          "type": "array"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unit of measure as printed, e.g. 'pcs', 'kg'; null if absent.",
+          "title": "Unit"
+        },
+        "unit_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Code of the unit of measure, if printed; otherwise null.",
+          "title": "Unit Code"
+        },
+        "vat_rate": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "VAT rate as printed, e.g. '20%'; null if absent.",
+          "title": "Vat Rate"
+        }
+      },
+      "required": [
+        "amount",
+        "confidence",
+        "item_guid",
+        "match_status",
+        "price",
+        "quantity",
+        "raw_name",
+        "row_id",
+        "row_number",
+        "suggested_item_guids",
+        "unit",
+        "unit_code",
+        "vat_rate"
+      ],
+      "title": "ResultRow",
+      "type": "object"
+    },
+    "TaskStatus": {
+      "enum": [
+        "ACCEPTED",
+        "PROCESSING",
+        "SUCCESS",
+        "SUCCESS_WITH_GAPS",
+        "REJECTED_UNSUPPORTED_FORMAT",
+        "ERROR"
+      ],
+      "title": "TaskStatus",
+      "type": "string"
+    }
+  },
+  "$id": "urn:drs:drs.result:1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Result `drs.result`: the recognized document for 1C. All keys are always present.",
+  "properties": {
+    "document": {
+      "$ref": "#/$defs/ResultDocument"
+    },
+    "goods_rows": {
+      "description": "Goods rows in document order.",
+      "items": {
+        "$ref": "#/$defs/ResultRow"
+      },
+      "title": "Goods Rows",
+      "type": "array"
+    },
+    "meta": {
+      "$ref": "#/$defs/ResultMeta"
+    },
+    "schema": {
+      "default": "drs.result",
+      "description": "Always 'drs.result'.",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "description": "Semantic version of this schema.",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "document",
+    "goods_rows",
+    "meta",
+    "schema",
+    "schema_version"
+  ],
+  "title": "drs.result 1.0",
+  "type": "object"
+}

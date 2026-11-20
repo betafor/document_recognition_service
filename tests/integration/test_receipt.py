@@ -13,12 +13,12 @@ async def _process(client, token=TOKEN_A):
     task_id = (await _post(client, token)).json()["task_id"]
     assert await run_once() is True
     poll = (await client.get(f"/tasks/{task_id}", headers=_auth(token))).json()
-    return task_id, poll["result"]["payload"]["table_part"], poll["status"]
+    return task_id, poll["result"]["goods_rows"], poll["status"]
 
 
 def _receipt(rows, chosen: dict[int, str], key="DOC-1"):
     return {"document_key": key, "rows": [
-        {"row_id": r["row_id"], **({"item_guid": chosen[r["line_number"]]} if r["line_number"] in chosen else {})}
+        {"row_id": r["row_id"], **({"item_guid": chosen[r["row_number"]]} if r["row_number"] in chosen else {})}
         for r in rows
     ]}
 
@@ -33,16 +33,16 @@ def test_receipt_teaches_service_and_next_document_gets_exact_match():
 
             r = await client.post(f"/tasks/{tid}/resolved", headers=_auth(TOKEN_A),
                                   json=_receipt(rows, {1: guid1, 2: guid2, 3: guid3}))
-            assert r.status_code == 200 and r.json() == {"applied": 3, "skipped": 39, "duplicate": False}
+            assert r.status_code == 200 and r.json() == {"applied": 3, "skipped": 39, "duplicate": False, "rejected_row_ids": []}
 
             # тот же файл ещё раз: прежняя задача уже завершена, значит новая попытка
             tid2, rows2, status2 = await _process(client)
             assert tid2 != tid and status2 == "SUCCESS_WITH_GAPS"        # остальные 39 строк без связок
-            by_line = {x["line_number"]: x for x in rows2}
+            by_line = {x["row_number"]: x for x in rows2}
             assert [by_line[i]["match_status"] for i in (1, 2, 3)] == ["ExactMatch"] * 3
             assert [by_line[i]["item_guid"] for i in (1, 2, 3)] == [guid1, guid2, guid3]
             assert by_line[1]["confidence"] == 1.0
-            assert by_line[4]["match_status"] == "NewItem" and "item_guid" not in by_line[4]
+            assert by_line[4]["match_status"] == "NewItem" and by_line[4]["item_guid"] is None
         finally:
             async with session_factory() as s:
                 await s.execute(delete(ConfirmedLinkORM).where(ConfirmedLinkORM.database_id == "it-tenant-a"))
@@ -67,7 +67,7 @@ def test_same_receipt_twice_is_noop_and_corrected_receipt_wins():
             fixed = _receipt(rows, {1: new}, key="DOC-1")
             assert (await client.post(url, headers=_auth(TOKEN_A), json=fixed)).json()["applied"] == 1
             _, rows2, _ = await _process(client)
-            assert {x["line_number"]: x for x in rows2}[1]["item_guid"] == new
+            assert {x["row_number"]: x for x in rows2}[1]["item_guid"] == new
         finally:
             async with session_factory() as s:
                 await s.execute(delete(ConfirmedLinkORM).where(ConfirmedLinkORM.database_id == "it-tenant-a"))
@@ -190,9 +190,9 @@ def test_expired_names_are_erased_and_late_receipt_is_410():
 
             old = (await client.get(f"/tasks/{tid_old}", headers=_auth(TOKEN_A))).json()
             assert old["status"] == "SUCCESS_WITH_GAPS"
-            assert all("raw_name" not in r and "quantity" in r for r in old["result"]["payload"]["table_part"])
+            assert all(r["raw_name"] is None and r["quantity"] is not None for r in old["result"]["goods_rows"])   # ключ есть, имя стёрто
             new = (await client.get(f"/tasks/{tid_new}", headers=_auth(TOKEN_A))).json()
-            assert all("raw_name" in r for r in new["result"]["payload"]["table_part"])   # свежая цела
+            assert all(r["raw_name"] for r in new["result"]["goods_rows"])   # свежая цела
 
             r = await client.post(f"/tasks/{tid_old}/resolved", headers=_auth(TOKEN_A),
                                   json=_receipt(rows_old, {1: str(uuid4())}))

@@ -1,0 +1,112 @@
+{
+  "$defs": {
+    "NomenclatureItem": {
+      "description": "One item of the client's nomenclature.",
+      "properties": {
+        "article": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vendor code (article), if any.",
+          "title": "Article"
+        },
+        "barcodes": {
+          "default": [],
+          "description": "All barcodes of the item; [] if none.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Barcodes",
+          "type": "array"
+        },
+        "item_guid": {
+          "description": "Item identifier in the client's database.",
+          "format": "uuid",
+          "title": "Item Guid",
+          "type": "string"
+        },
+        "name": {
+          "description": "Item name.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "print_name": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Printed (full) name, if different.",
+          "title": "Print Name"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 50,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Base unit of measure, e.g. 'pcs'.",
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "item_guid",
+        "name"
+      ],
+      "title": "NomenclatureItem",
+      "type": "object"
+    }
+  },
+  "$id": "urn:drs:drs.nomenclature:1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Request `drs.nomenclature`: a batch of nomenclature items (POST /nomenclature/bulk-import).\nAn item with a known item_guid is updated, a new one is added; batches are independent.",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/NomenclatureItem"
+      },
+      "maxItems": 5000,
+      "title": "Items",
+      "type": "array"
+    },
+    "schema": {
+      "description": "Always 'drs.nomenclature'.",
+      "pattern": "^drs\\.nomenclature$",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Semantic version of this schema, 1.x.",
+      "pattern": "^1\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "items"
+  ],
+  "title": "drs.nomenclature 1.0",
+  "type": "object"
+}

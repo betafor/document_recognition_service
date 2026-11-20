@@ -1,13 +1,13 @@
 """Заглушки: OCR/office/customs/malformed — общий предок UnsupportedFormatStub."""
 from __future__ import annotations
 
-from app.models import DocumentResultEnvelope, TaskStatus
+from app.models import DocumentResult, TaskStatus
 
 
 class UnsupportedFormatStub:
     reason_code: str = "unsupported_format"
 
-    async def process(self, file_bytes: bytes) -> DocumentResultEnvelope:
+    async def process(self, file_bytes: bytes) -> DocumentResult:
         raise NotImplementedError  # TODO: Этап "controllers"
 
 

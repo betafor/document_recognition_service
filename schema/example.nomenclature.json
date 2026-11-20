@@ -1,0 +1,24 @@
+{
+  "schema": "drs.nomenclature",
+  "schema_version": "1.0",
+  "items": [
+    {
+      "item_guid": "22222222-2222-4222-8222-222222222222",
+      "name": "Тестовый товар А",
+      "print_name": null,
+      "article": "ART-001",
+      "barcodes": [
+        "4820000000015"
+      ],
+      "unit": "кг"
+    },
+    {
+      "item_guid": "44444444-4444-4444-8444-444444444444",
+      "name": "Тестовый товар Б",
+      "print_name": null,
+      "article": null,
+      "barcodes": [],
+      "unit": "шт"
+    }
+  ]
+}

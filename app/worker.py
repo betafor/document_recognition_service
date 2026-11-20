@@ -15,32 +15,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.controllers.pdf_digital import PdfDigitalController
+from app.controllers.manager import ControllerManager
 from app.db import AsyncSessionLocal
 from app.lifecycle import anonymize_expired, resolve_final_status
 from app.matching import match_lines
-from app.models import (
-    DocumentPayload,
-    DocumentResultEnvelope,
-    TaskORM,
-    TaskStatus,
-    TechnicalHeader,
-)
+from app.models import TaskORM, TaskStatus, build_result
 from app.pipeline import parse_extracted
 
 log = logging.getLogger("worker")
-
-
-def drop_empty(node):
-    """Контракт пакета для 1С: нет значения -> нет ключа. Убирает пустые
-    списки и объекты (None уже убраны exclude_none). Числа 0 и 0.0, а также
-    строки не трогает — это значения, а не отсутствие."""
-    if isinstance(node, dict):
-        cleaned = {k: drop_empty(v) for k, v in node.items()}
-        return {k: v for k, v in cleaned.items() if v not in ({}, [])}
-    if isinstance(node, list):
-        return [drop_empty(v) for v in node]
-    return node
 
 
 async def requeue_stale(session: AsyncSession, minutes: int) -> int:
@@ -85,8 +67,9 @@ async def process_task(session: AsyncSession, task: TaskORM) -> None:
     # Значения берём ЗАРАНЕЕ: после rollback объект task "устаревает", и
     # любое обращение к его полям уходит в ленивую загрузку (ошибка в async).
     task_id, database_id, file_bytes = task.task_id, task.database_id, task.file_bytes
+    client_ref = task.client_ref
     try:
-        doc = await asyncio.to_thread(PdfDigitalController().extract, file_bytes)
+        doc = await asyncio.to_thread(ControllerManager().extract, file_bytes)
         parsed = await asyncio.to_thread(parse_extracted, doc)
         if not parsed.lines:
             await _finish(session, task_id, status=TaskStatus.ERROR.value,
@@ -95,20 +78,9 @@ async def process_task(session: AsyncSession, task: TaskORM) -> None:
 
         rows = await match_lines(session, database_id, parsed.lines)
         status = resolve_final_status(rows)
-        envelope = DocumentResultEnvelope(
-            technical_header=TechnicalHeader(
-                database_id=database_id,
-                document_type=parsed.kind.value,
-                timestamp=datetime.now(timezone.utc),
-                status=status,
-            ),
-            payload=DocumentPayload(
-                header=parsed.header,
-                table_part=rows,
-            ),
-        )
-        await _finish(session, task_id, status=status.value,
-                      result_json=drop_empty(envelope.model_dump(mode="json", exclude_none=True)))
+        result = build_result(database_id, status, parsed.kind, parsed.header, rows, datetime.now(timezone.utc),
+                              client_ref)
+        await _finish(session, task_id, status=status.value, result_json=result.to_json_dict())
     except Exception as exc:  # любая ошибка конкретной задачи не должна валить воркер
         log.exception("task %s failed", task_id)
         await session.rollback()

@@ -1,6 +1,6 @@
 """Счёт на оплату: первой на странице идёт таблица банковских реквизитов, товарная — следом.
 Синтетика без реальных данных."""
-from app.models import DocumentClass, DocumentKind, ExtractedDocument, ExtractedPage
+from app.models import DocumentClass, DocumentKind, ExtractedDocument, ExtractedPage, ExtractedTable
 from app.pipeline import _assemble_by_header, _pick_goods_tables
 
 BANK = [["Банк получателя", "БИК", "Сч. №"], ["Тестбанк", "044525000", "30101810000000000000"]]
@@ -12,8 +12,8 @@ GOODS = [
 
 
 def _doc(main, alt):
-    return ExtractedDocument(source_document_class=DocumentClass.DIGITAL_PDF_INVOICE_LIKE,
-                             pages=[ExtractedPage(page_number=0, table_rows=main, words=[], alt_tables=alt)])
+    tables = [ExtractedTable(rows=t) for t in [main, *alt]]
+    return ExtractedDocument.build(DocumentClass.DIGITAL_PDF_INVOICE_LIKE, [ExtractedPage(page_number=1, tables=tables)])
 
 
 def test_bank_box_first_goods_second():
@@ -57,3 +57,21 @@ def test_unit_in_headerless_column_after_quantity():
     ]
     lines = _assemble_by_header([rows], DocumentKind.RAKHUNOK)
     assert [(l.quantity, l.unit, l.amount) for l in lines] == [(8.0, "шт", 388.0), (8.0, "шт", 388.0)]
+
+
+def test_discount_form_takes_final_amount_not_amount_before_discount():
+    """Печатная форма 1С со скидкой: «Цена | Сумма без скидки | Скидка | Сумма»; сумма строки — последняя."""
+    rows = [
+        ["№", "Код", "Штрихкод", "Товары (Услуги)", "Количество", "", "Ставка НДС", "Цена", "Сумма без скидки", "Скидка", "Сумма"],
+        ["1", "A-1", "4820000000011", "Тестовый товар А", "10", "шт", "20%", "100,00", "1 000,00", "100,00", "900,00"],
+        ["2", "A-2", "", "Тестовый товар Б", "2", "шт", "20%", "50,00", "100,00", "10,00", "90,00"],
+    ]
+    lines = _assemble_by_header([rows], DocumentKind.NAKLADNA)
+    assert [(l.quantity, l.unit, l.price, l.amount) for l in lines] == [(10.0, "шт", 100.0, 900.0), (2.0, "шт", 50.0, 90.0)]
+
+
+def test_ukrainian_discount_header_takes_final_amount():
+    rows = [["№", "Товар", "Кількість", "Ціна", "Сума без знижки", "Знижка", "Сума"],
+            ["1", "Тестовий товар", "3", "10,00", "30,00", "3,00", "27,00"]]
+    lines = _assemble_by_header([rows], DocumentKind.NAKLADNA)
+    assert [(l.price, l.amount) for l in lines] == [(10.0, 27.0)]
