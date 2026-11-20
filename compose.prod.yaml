@@ -1,0 +1,28 @@
+# Production deployment for the document recognition service.
+# PostgreSQL is external and is configured through .env.
+# First deployment and update procedure: DEPLOY_RU.md
+name: document-recognition
+
+services:
+  document-recognition:
+    build: .
+    image: document-recognition-service:latest
+    container_name: document-recognition-service
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # 1C over internal network/VPN: keep 0.0.0.0.
+      # Internet access: put the service behind a TLS reverse proxy and set APP_BIND=127.0.0.1.
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8000}:8000"
+    # If PostgreSQL runs on the same host, do not use localhost in POSTGRES_SERVER.
+    # Use the host IP address (for our server: 10.3.1.25).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
