@@ -1,7 +1,8 @@
 # Развёртывание на Docker-сервере
 
-Сервис — один контейнер `drs-app` (API и воркер разбора в одном процессе). PostgreSQL уже работает
-на сервере, в compose его нет. Файл: `docker-compose.prod.yml`.
+Сервис запускается одним контейнером `document-recognition-service` (API и воркер разбора в одном процессе).
+PostgreSQL уже работает на сервере и в production Compose не поднимается.
+Production-файл: `compose.prod.yaml`.
 
 ## Что нужно заранее
 - Docker и плагин compose на сервере.
@@ -19,25 +20,25 @@ git checkout <ветка-или-тег>        # main после слияния
 cp .env.example .env                # заполнить: адрес БД, база, пользователь, пароль, схема
 chmod 600 .env
 
-docker compose -f docker-compose.prod.yml build
-docker compose -f docker-compose.prod.yml run --rm app python -m scripts.check_db      # подключение и расширения
-docker compose -f docker-compose.prod.yml run --rm app python -m scripts.apply_schema  # таблицы (идемпотентно)
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f compose.prod.yaml build
+docker compose -f compose.prod.yaml run --rm document-recognition python -m scripts.check_db
+docker compose -f compose.prod.yaml run --rm document-recognition python -m scripts.apply_schema
+docker compose -f compose.prod.yaml up -d
 curl http://localhost:8000/health   # {"status":"ok"}
 ```
 
 ## Токен клиента
 ```bash
-docker compose -f docker-compose.prod.yml exec app python -m scripts.create_api_key <database_id> "<метка>"
+docker compose -f compose.prod.yaml exec document-recognition python -m scripts.create_api_key <database_id> "<метка>"
 ```
 Токен показывается один раз; в базе только его хэш. `database_id` определяется по токену, из запросов он не берётся.
 
 ## Обновление
 ```bash
 git pull
-docker compose -f docker-compose.prod.yml build
-docker compose -f docker-compose.prod.yml run --rm app python -m scripts.apply_schema   # если менялась db/schema.sql
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f compose.prod.yaml build
+docker compose -f compose.prod.yaml run --rm document-recognition python -m scripts.apply_schema
+docker compose -f compose.prod.yaml up -d
 ```
 Файл документа хранится в задаче только на время обработки, поэтому перезапуск контейнера безопасен: незавершённые
 задачи (`PROCESSING` дольше `STALE_PROCESSING_MINUTES`) воркер вернёт в очередь сам.
@@ -48,5 +49,5 @@ docker compose -f docker-compose.prod.yml up -d
   - 1С обращается через интернет: HTTP нельзя, в нём идут токен и документы поставщиков. Нужен обратный прокси с TLS;
     тогда сервис слушает только его (`APP_BIND=127.0.0.1`), а 1С ходит на `https://...` (порт 443).
 - `.env` с паролем БД лежит только на сервере, в git и в образ не попадает.
-- Логи: `docker compose -f docker-compose.prod.yml logs -f app` (ротация 5 × 20 МБ).
+- Логи: `docker compose -f compose.prod.yaml logs -f document-recognition` (ротация 5 × 20 МБ).
 - Резервную копию БД и срок хранения `confirmation_log` определяет тот, кто отвечает за PostgreSQL.
