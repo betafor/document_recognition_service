@@ -1,21 +1,41 @@
+# Локальный стенд: PostgreSQL (pgvector) + сервис.
+#   docker compose up -d --build
+#   docker compose exec app python -m scripts.create_api_key <database_id> <метка>
+# Пароль и порты можно переопределить в .env рядом с этим файлом (в git не попадает).
 services:
   db:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
       POSTGRES_USER: docrec
-      POSTGRES_PASSWORD: docrec_dev_password
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-docrec_dev_password}
       POSTGRES_DB: docrec
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"      # только с этой машины
     volumes:
       - docrec_pgdata:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U docrec"]
+      test: ["CMD-SHELL", "pg_isready -U docrec -d docrec"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_SERVER: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: docrec
+      POSTGRES_USER: docrec
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-docrec_dev_password}
+      POSTGRES_SCHEMA: public       # schema.sql в контейнерной базе создаёт таблицы в public
+    ports:
+      - "${APP_PORT:-8000}:8000"
 
 volumes:
   docrec_pgdata:
