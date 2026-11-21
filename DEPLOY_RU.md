@@ -6,13 +6,14 @@ Production-файл: `compose.prod.yaml`.
 
 ## Текущее production-состояние
 
-Проверено 20.11.2026 на Docker-сервере:
+Проверено 21.11.2026 на Docker-сервере:
 
 - каталог: `/opt/document_recognition_service`
 - ветка: `main`
 - контейнер: `document-recognition-service`
 - образ: `document-recognition-service:latest`
-- HTTP: `10.3.1.25:8001 -> container:8000`
+- HTTP LAN: `10.3.1.25:8001 -> container:8000`
+- HTTP Check Point VPN: `10.0.254.10:8001 -> container:8000`
 - PostgreSQL: `10.3.1.25:5432`
 - PostgreSQL version: `17.11`
 - база: `document_ocr_db`
@@ -30,10 +31,8 @@ Production не поднимает отдельный PostgreSQL и не исп�
 ## Что нужно заранее
 
 - Docker и плагин compose на сервере.
-- В PostgreSQL: база, пользователь и рабочая схема с правами на создание таблиц; расширения `vector` и `pg_trgm`
-  (создаёт администратор БД: `CREATE EXTENSION vector;` и `CREATE EXTENSION pg_trgm;`).
-- Доступ контейнера к БД: в `pg_hba.conf` разрешён адрес, с которого контейнер приходит на БД
-  (если БД на этом же сервере — подсеть Docker или IP сервера).
+- В PostgreSQL: база, пользователь и рабочая схема с правами на создание таблиц; расширения `vector` и `pg_trgm`.
+- Доступ контейнера к БД разрешён в PostgreSQL.
 - Пароль пользователя БД должен быть уникальным production-секретом. Старый пароль ранее попадал в
   `.env.example` и остаётся в истории Git, поэтому его необходимо заменить. Сам пароль в репозиторий не коммитить.
 
@@ -62,6 +61,7 @@ POSTGRES_PASSWORD='<production-secret>'
 POSTGRES_SCHEMA='document_ocr'
 
 APP_BIND='10.3.1.25'
+APP_BIND_CHECKPOINT='10.0.254.10'
 APP_PORT=8001
 ```
 
@@ -79,6 +79,7 @@ docker compose -f compose.prod.yaml up -d
 ```bash
 docker ps --filter name=document-recognition-service
 curl -sS http://10.3.1.25:8001/health
+curl -sS http://10.0.254.10:8001/health
 ```
 
 Ожидаемый ответ health endpoint:
@@ -105,6 +106,7 @@ docker compose -f compose.prod.yaml run --rm document-recognition python -m scri
 docker compose -f compose.prod.yaml up -d
 docker ps --filter name=document-recognition-service
 curl -sS http://10.3.1.25:8001/health
+curl -sS http://10.0.254.10:8001/health
 ```
 
 Файл документа хранится в задаче только на время обработки, поэтому перезапуск контейнера безопасен: незавершённые
@@ -112,13 +114,17 @@ curl -sS http://10.3.1.25:8001/health
 
 ## Сеть и безопасность
 
-- Порт снаружи задаётся `APP_PORT`, адрес привязки — `APP_BIND` (в `.env`).
-- На нашем сервере: `APP_PORT=8001`, `APP_BIND=10.3.1.25`; внутри контейнера сервис всегда слушает `8000`.
+- Внутри контейнера сервис всегда слушает порт `8000`.
+- На хосте сервис публикуется только на двух конкретных интерфейсах:
+  - `10.3.1.25:8001` — внутренняя LAN;
+  - `10.0.254.10:8001` — интерфейс `wg-checkpoint` для клиентов через Check Point VPN.
+- Публикация на `0.0.0.0` намеренно не используется, чтобы сервис не слушал остальные интерфейсы хоста
+  (например `wg-wz`).
 - Порт `8000` хоста уже используется другим сервисом, поэтому для Document Recognition закреплён `8001`.
-- Сервер 1С и сервис работают по внутренней сети/VPN: используется `http://10.3.1.25:8001`.
+- Клиент из сети Check Point должен обращаться к `http://10.0.254.10:8001`.
+- Клиент из LAN может обращаться к `http://10.3.1.25:8001`.
 - Если доступ к сервису когда-либо потребуется через интернет, прямой HTTP использовать нельзя: токен и документы
-  поставщиков должны идти через TLS reverse proxy. В таком варианте `APP_BIND` следует изменить на `127.0.0.1`,
-  а внешний доступ публиковать через HTTPS/443.
+  поставщиков должны идти через TLS reverse proxy.
 - `.env` с паролем БД лежит только на сервере, в git и в образ не попадает.
 - Логи: `docker compose -f compose.prod.yaml logs -f document-recognition` (ротация 5 × 20 МБ).
 - Резервную копию БД и срок хранения `confirmation_log` определяет тот, кто отвечает за PostgreSQL.
