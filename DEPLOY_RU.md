@@ -6,7 +6,7 @@ Production-файл: `compose.prod.yaml`.
 
 ## Текущее production-состояние
 
-Проверено 21.11.2026 на Docker-сервере:
+Проверено 21.11.2026 на Docker-сервере и с сервера 1С Chilla:
 
 - каталог: `/opt/document_recognition_service`
 - ветка: `main`
@@ -14,6 +14,8 @@ Production-файл: `compose.prod.yaml`.
 - образ: `document-recognition-service:latest`
 - HTTP LAN: `10.3.1.25:8001 -> container:8000`
 - HTTP Check Point VPN: `10.0.254.10:8001 -> container:8000`
+- клиент 1С Chilla: `172.16.2.245`
+- проверка с клиента 1С: `Invoke-RestMethod http://10.0.254.10:8001/health` -> `status: ok`
 - PostgreSQL: `10.3.1.25:5432`
 - PostgreSQL version: `17.11`
 - база: `document_ocr_db`
@@ -123,6 +125,42 @@ curl -sS http://10.0.254.10:8001/health
 - Порт `8000` хоста уже используется другим сервисом, поэтому для Document Recognition закреплён `8001`.
 - Клиент из сети Check Point должен обращаться к `http://10.0.254.10:8001`.
 - Клиент из LAN может обращаться к `http://10.3.1.25:8001`.
+
+### Маршрут Chilla через Check Point / WireGuard
+
+Для сервера 1С Chilla `172.16.2.245` нужны обе части конфигурации:
+
+1. На Docker-сервере в `/etc/wireguard/wg-checkpoint.conf` адрес клиента должен входить в `AllowedIPs` peer:
+
+```text
+172.16.2.245/32
+```
+
+После применения маршрут должен выглядеть так:
+
+```text
+172.16.2.245 dev wg-checkpoint src 10.0.254.10
+```
+
+2. На MikroTik ответ от Document Recognition должен быть разрешён до общего правила
+   `itadv WG drop rest`. Рабочее узкое правило:
+
+```routeros
+/ip/firewall/filter/add chain=forward action=accept src-address=10.0.254.10 dst-address=172.16.2.245 protocol=tcp src-port=8001 place-before=3 comment="document recognition -> Chilla 1C"
+```
+
+Смысл правила: разрешить только ответы TCP сервиса `10.0.254.10:8001` серверу 1С `172.16.2.245`,
+не открывая весь трафик из сети `10.0.254.0/24`.
+
+Проверка с Windows-сервера 1С:
+
+```powershell
+Test-NetConnection 10.0.254.10 -Port 8001
+Invoke-RestMethod http://10.0.254.10:8001/health
+```
+
+Рабочий результат подтверждён: `status = ok`.
+
 - Если доступ к сервису когда-либо потребуется через интернет, прямой HTTP использовать нельзя: токен и документы
   поставщиков должны идти через TLS reverse proxy.
 - `.env` с паролем БД лежит только на сервере, в git и в образ не попадает.
