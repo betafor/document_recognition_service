@@ -83,7 +83,7 @@ async def _trigram_candidates(session: AsyncSession, database_id: str, name: str
 def _row(ln: ParsedLine, status: MatchStatus, item_guid, confidence: float,
          suggested: list[UUID] | None = None) -> ResultRow:
     return ResultRow(
-        row_number=ln.line_number, raw_name=ln.raw_name, unit_code=ln.unit_code, unit=ln.unit,
+        row_number=ln.line_number, raw_name=ln.raw_name, article=ln.article, unit_code=ln.unit_code, unit=ln.unit,
         vat_rate=ln.vat_rate, quantity=ln.quantity, price=ln.price, amount=ln.amount,
         match_status=status, item_guid=item_guid, confidence=confidence,
         suggested_item_guids=suggested or [],
