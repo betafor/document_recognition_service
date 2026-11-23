@@ -166,6 +166,19 @@
           "description": "Row amount as printed; null if absent.",
           "title": "Amount"
         },
+        "article": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Article / item code as printed in the row (column 'Code' or 'Article'); null if absent.",
+          "title": "Article"
+        },
         "confidence": {
           "description": "Matching confidence 0..1; 0 when nothing was matched.",
           "title": "Confidence",
@@ -290,6 +303,7 @@
       },
       "required": [
         "amount",
+        "article",
         "confidence",
         "item_guid",
         "match_status",

@@ -199,6 +199,7 @@ def assemble_parsed_lines(
         lines.append(ParsedLine(
             line_number=int(number) if number is not None else len(lines) + 1,
             raw_name=name,
+            article=pick(cells, ColumnRole.ARTICLE_CODE),
             unit_code=pick(cells, ColumnRole.UNIT_CODE),
             unit=pick(cells, ColumnRole.UNIT),
             vat_rate=pick(cells, ColumnRole.VAT_RATE),
@@ -249,6 +250,7 @@ def dedupe_duplicate_lines(lines: list[ParsedLine]) -> list[ParsedLine]:
             result[-1] = ParsedLine(
                 line_number=prev.line_number,
                 raw_name=f"{prev.raw_name} {line.raw_name}",
+                article=prev.article,
                 unit_code=prev.unit_code,
                 unit=prev.unit,
                 vat_rate=prev.vat_rate,

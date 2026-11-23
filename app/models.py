@@ -197,6 +197,7 @@ class ParsedLine(BaseModel):
     заглушку NewItem было бы враньём (неопознанное != не искали)."""
     line_number: int
     raw_name: str
+    article: str | None = None        # код/артикул, как напечатан в колонке «Код»/«Артикул»
     unit_code: str | None = None
     unit: str | None = None          # единица измерения как напечатана («шт», «кг»)
     vat_rate: str | None = None
@@ -249,6 +250,8 @@ class ResultRow(BaseModel):
     row_number: int = Field(description="Row number as printed in the document.")
     raw_name: str | None = Field(
         description="Goods name as printed; null after the retention period, when names are erased.")
+    article: str | None = Field(
+        default=None, description="Article / item code as printed in the row (column 'Code' or 'Article'); null if absent.")
     unit: str | None = Field(default=None, description="Unit of measure as printed, e.g. 'pcs', 'kg'; null if absent.")
     unit_code: str | None = Field(default=None, description="Code of the unit of measure, if printed; otherwise null.")
     vat_rate: str | None = Field(default=None, description="VAT rate as printed, e.g. '20%'; null if absent.")
