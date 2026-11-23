@@ -12,7 +12,7 @@ DOCUMENT_TYPE_CONFIGS: dict[DocumentKind, DocumentTypeConfig] = {
         expected_table_classes=["table_product", "table_totals"],
         table_header_may_repeat_on_new_page=False,
         price_and_amount_required=True,
-        quantity_signal_words={"кіл-сть", "кількість"},
+        quantity_signal_words={"кіл-сть", "кіл-ть", "кількість"},
         fixed_column_layout=None,  # свободная форма — разный набор/порядок у разных генераторов
     ),
     DocumentKind.TTN: DocumentTypeConfig(
@@ -56,7 +56,7 @@ DEFAULT_CONFIG = DocumentTypeConfig(
     expected_table_classes=["table_product"],
     table_header_may_repeat_on_new_page=True,
     price_and_amount_required=False,
-    quantity_signal_words={"кіл-сть", "кількість"},
+    quantity_signal_words={"кіл-сть", "кіл-ть", "кількість"},
     fixed_column_layout=None,
 )
 
