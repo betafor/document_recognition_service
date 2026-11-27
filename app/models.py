@@ -204,6 +204,7 @@ class ParsedLine(BaseModel):
     quantity: float | None = None
     price: float | None = None
     amount: float | None = None
+    price_includes_vat: bool | None = None   # по заголовку колонки цены; None — в заголовке не сказано
 
 
 # Публичный контракт `drs.result` (ответ сервиса для 1С): имена ключей и описания в схеме
@@ -240,6 +241,10 @@ class ResultDocument(BaseModel):
     date: str | None = Field(description="Document date, YYYY-MM-DD; null if not found.")
     seller_name: str | None = Field(description="Seller name as printed; null if not found.")
     identifiers: list[ResultIdentifier] = Field(description="Identifiers found in the document; [] if none.")
+    prices_include_vat: bool | None = Field(
+        default=None,
+        description="True if the printed unit prices include VAT, false if they exclude it, judging by the price "
+                    "column heading ('with VAT' / 'without VAT'); null if the heading does not say.")
 
 
 class ResultRow(BaseModel):
@@ -279,12 +284,14 @@ class DocumentResult(BaseModel):
 
 
 def build_result(database_id: str, status: TaskStatus, kind: DocumentKind, header: DocumentHeader,
-                 rows: list[ResultRow], created_at: datetime, client_ref: str | None = None) -> DocumentResult:
+                 rows: list[ResultRow], created_at: datetime, client_ref: str | None = None,
+                 prices_include_vat: bool | None = None) -> DocumentResult:
     """Внутренний DocumentHeader/ParsedLine -> публичный контракт."""
     return DocumentResult(
         meta=ResultMeta(database_id=database_id, status=status, created_at=created_at, client_ref=client_ref),
         document=ResultDocument(
             kind=kind, number=header.doc_number, date=header.doc_date, seller_name=header.raw_seller_name,
+            prices_include_vat=prices_include_vat,
             identifiers=[ResultIdentifier(type=i.type, value=i.value, source_text=i.context)
                          for i in header.recognized_identifiers]),
         goods_rows=rows,
