@@ -16,6 +16,7 @@ from app.semantics import (
     assemble_fixed_layout_document,
     clean_table_rows,
     merge_pages_and_assemble,
+    resolve_price_columns,
 )
 from app.tenants import (
     DEFAULT_CONFIG,
@@ -33,6 +34,7 @@ class ParseResult:
     header: DocumentHeader
     page_count: int
     table_count: int
+    prices_include_vat: bool | None = None   # по заголовку колонки цены; None — не сказано
 
 
 def classify_kind(doc: ExtractedDocument) -> DocumentKind:
@@ -61,7 +63,9 @@ def parse_extracted(doc: ExtractedDocument) -> ParseResult:
         lines = _assemble_by_header(_pick_goods_tables(doc, kind), kind)
 
     header = HeaderExtractor().extract(_text_lines(doc), resolve_header_patterns(kind))
-    return ParseResult(kind=kind, lines=lines, header=header, page_count=len(doc.pages), table_count=table_count)
+    modes = [ln.price_includes_vat for ln in lines if ln.price_includes_vat is not None]
+    return ParseResult(kind=kind, lines=lines, header=header, page_count=len(doc.pages), table_count=table_count,
+                       prices_include_vat=modes[0] if modes else None)
 
 
 def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[list[str | None]]]:
@@ -191,8 +195,12 @@ def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: Document
             _merge_split_header(cleaned, header_idx), cleaned[header_idx + 1:], cp["role_keywords"], cp["min_score"]
         )
         roles = _infer_headerless_unit(roles, _merge_split_header(cleaned, header_idx), cleaned[header_idx + 1:])
+        roles, price_includes_vat = resolve_price_columns(roles, _merge_split_header(cleaned, header_idx))
         footer = tp["footer_keywords"]
         trimmed = [_cut_at_footer(rows, footer, header_idx + 1 if n == 0 else 0)
                    for n, rows in enumerate(pages_rows[first:])]
-        return merge_pages_and_assemble(trimmed, header_idx, roles)
+        lines = merge_pages_and_assemble(trimmed, header_idx, roles)
+        for ln in lines:
+            ln.price_includes_vat = price_includes_vat
+        return lines
     return []

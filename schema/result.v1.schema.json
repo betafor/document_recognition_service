@@ -60,6 +60,19 @@
           "description": "Document number as printed; null if not found.",
           "title": "Number"
         },
+        "prices_include_vat": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "True if the printed unit prices include VAT, false if they exclude it, judging by the price column heading ('with VAT' / 'without VAT'); null if the heading does not say.",
+          "title": "Prices Include Vat"
+        },
         "seller_name": {
           "anyOf": [
             {
@@ -78,6 +91,7 @@
         "identifiers",
         "kind",
         "number",
+        "prices_include_vat",
         "seller_name"
       ],
       "title": "ResultDocument",

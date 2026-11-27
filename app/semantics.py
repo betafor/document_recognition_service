@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from app.models import ColumnRole, DocumentKind, ParsedLine, Word
+from app.patterns.column_patterns import VAT_EXCLUDED_MARKERS, VAT_INCLUDED_MARKERS
 from app.utils.float_utils import FloatUtils
 
 
@@ -168,6 +169,43 @@ class ColumnMeaningAssigner:
             if role == ColumnRole.NOMENCLATURE:
                 return col_idx
         return None
+
+
+def vat_mode_of_header(header_text: str | None) -> bool | None:
+    """Колонка цены/суммы напечатана с налогом (True), без налога (False) или не сказано (None)."""
+    text = " ".join(str(header_text or "").lower().split())
+    if any(m in text for m in VAT_EXCLUDED_MARKERS):
+        return False
+    if any(m in text for m in VAT_INCLUDED_MARKERS):
+        return True
+    return None
+
+
+def resolve_price_columns(
+    roles: dict[int, ColumnRole], header: list[str | None],
+) -> tuple[dict[int, ColumnRole], bool | None]:
+    """Если в таблице есть и «Ціна з ПДВ», и «Ціна без ПДВ» (то же для суммы), берём ОДНУ пару:
+    цена — первая слева, сумма — первая с тем же режимом налога (иначе количество × цена не сойдётся
+    с суммой). Остальные такие колонки получают UNKNOWN. Возвращает новые роли и режим цены
+    (True — цена с налогом, False — без, None — заголовок не сказал)."""
+    def mode(i: int) -> bool | None:
+        return vat_mode_of_header(header[i] if i < len(header) else None)
+
+    price_cols = [i for i, r in sorted(roles.items()) if r == ColumnRole.PRICE]
+    amount_cols = [i for i, r in sorted(roles.items()) if r == ColumnRole.AMOUNT]
+    if not price_cols:
+        return roles, None
+    price_idx = price_cols[0]
+    price_mode = mode(price_idx)
+
+    keep = {price_idx}
+    if amount_cols:
+        same = [i for i in amount_cols if price_mode is not None and mode(i) == price_mode]
+        keep.add(same[0] if same else amount_cols[0])
+
+    resolved = {i: (ColumnRole.UNKNOWN if r in (ColumnRole.PRICE, ColumnRole.AMOUNT) and i not in keep else r)
+                for i, r in roles.items()}
+    return resolved, price_mode
 
 
 def assemble_parsed_lines(
