@@ -6,7 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.header import HeaderExtractor
-from app.models import ColumnRole, DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine, Word
+from app.ocr_repair import repair_lines, snap_header_cell
+from app.models import ColumnRole, DocumentClass, DocumentHeader, DocumentKind, ExtractedDocument, ParsedLine, Word
 from app.patterns.column_patterns import LAYOUT_NAME_TO_ROLE
 from app.patterns.document_kind_patterns import KIND_MARKERS, MIN_MATCHES
 from app.semantics import (
@@ -60,7 +61,10 @@ def parse_extracted(doc: ExtractedDocument) -> ParseResult:
             pages_rows, config.fixed_column_layout, LAYOUT_NAME_TO_ROLE
         )
     else:
-        lines = _assemble_by_header(_pick_goods_tables(doc, kind), kind)
+        from_ocr = doc.source.file_class == DocumentClass.SCANNED_IMAGE
+        lines = _assemble_by_header(_pick_goods_tables(doc, kind), kind, from_ocr=from_ocr)
+        if from_ocr:
+            repair_lines(lines)
 
     header = HeaderExtractor().extract(_text_lines(doc), resolve_header_patterns(kind))
     modes = [ln.price_includes_vat for ln in lines if ln.price_includes_vat is not None]
@@ -179,7 +183,16 @@ def _infer_headerless_unit(roles: dict[int, ColumnRole], header: list[str | None
     return roles
 
 
-def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: DocumentKind) -> list[ParsedLine]:
+def _snap_headers(rows: list[list[str | None]], header_idx: int) -> list[list[str | None]]:
+    """Только для OCR: слова заголовка с ошибкой распознавания подтягиваются к известным ключевым словам колонок."""
+    keywords = {kw for kws in resolve_column_patterns()["role_keywords"].values() for kw in kws}
+    fixed = [list(r) for r in rows]
+    fixed[header_idx] = [snap_header_cell(c, keywords) for c in fixed[header_idx]]
+    return fixed
+
+
+def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: DocumentKind,
+                        from_ocr: bool = False) -> list[ParsedLine]:
     """Шапка ищется на первой странице, где она есть; страницы до неё
     игнорируются, страницы после — продолжение таблицы без шапки."""
     pages_rows = _attach_side_pages(pages_rows)
@@ -190,6 +203,8 @@ def _assemble_by_header(pages_rows: list[list[list[str | None]]], kind: Document
         if header_idx is None:
             continue
         cleaned = clean_table_rows(rows)
+        if from_ocr:
+            cleaned = _snap_headers(cleaned, header_idx)
         cp = resolve_column_patterns()
         roles = ColumnMeaningAssigner().assign(
             _merge_split_header(cleaned, header_idx), cleaned[header_idx + 1:], cp["role_keywords"], cp["min_score"]

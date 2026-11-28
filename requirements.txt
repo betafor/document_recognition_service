@@ -10,3 +10,4 @@ httpx==0.28.1
 pdfplumber==0.11.9
 defusedxml==0.7.1
 opencv-python-headless==5.0.0.93
+pytesseract==0.3.13

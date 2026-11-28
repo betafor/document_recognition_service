@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models import (
     ConfirmationLogORM,
     ConfirmedLinkORM,
@@ -34,6 +35,11 @@ _PENDING = (TaskStatus.ACCEPTED.value, TaskStatus.PROCESSING.value)
 
 # Форматы, которые умеем разбирать (остальные -> REJECTED_UNSUPPORTED_FORMAT).
 SUPPORTED_CLASSES = {DocumentClass.DIGITAL_PDF_INVOICE_LIKE, DocumentClass.OFFICE_DOCUMENT}
+
+
+def supported_classes() -> set[DocumentClass]:
+    """Скан/фото принимаем только при OCR_ENABLED (в образе должен быть Tesseract)."""
+    return SUPPORTED_CLASSES | ({DocumentClass.SCANNED_IMAGE} if settings.OCR_ENABLED else set())
 
 
 def compute_file_hash(file_bytes: bytes) -> str:
@@ -121,7 +127,7 @@ async def accept_upload(
     if existing is not None:
         return existing
 
-    supported = document_class in SUPPORTED_CLASSES
+    supported = document_class in supported_classes()
     task = TaskORM(
         task_id=uuid4(),
         database_id=database_id,
