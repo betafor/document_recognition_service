@@ -183,6 +183,7 @@ class DocumentHeader(BaseModel):
     doc_number: str | None
     doc_date: str | None
     raw_seller_name: str | None
+    raw_buyer_name: str | None = None
     recognized_identifiers: list[RecognizedIdentifier] = []
 
 
@@ -240,6 +241,10 @@ class ResultDocument(BaseModel):
     number: str | None = Field(description="Document number as printed; null if not found.")
     date: str | None = Field(description="Document date, YYYY-MM-DD; null if not found.")
     seller_name: str | None = Field(description="Seller name as printed; null if not found.")
+    buyer_name: str | None = Field(
+        default=None,
+        description="Buyer (recipient) name as printed, after the words 'Buyer'/'Recipient'; null if not found. "
+                    "Helps the client to find its own organization when the document prints no codes for it.")
     identifiers: list[ResultIdentifier] = Field(description="Identifiers found in the document; [] if none.")
     prices_include_vat: bool | None = Field(
         default=None,
@@ -291,6 +296,7 @@ def build_result(database_id: str, status: TaskStatus, kind: DocumentKind, heade
         meta=ResultMeta(database_id=database_id, status=status, created_at=created_at, client_ref=client_ref),
         document=ResultDocument(
             kind=kind, number=header.doc_number, date=header.doc_date, seller_name=header.raw_seller_name,
+            buyer_name=header.raw_buyer_name,
             prices_include_vat=prices_include_vat,
             identifiers=[ResultIdentifier(type=i.type, value=i.value, source_text=i.context)
                          for i in header.recognized_identifiers]),

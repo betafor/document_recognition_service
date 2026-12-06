@@ -19,6 +19,7 @@ class HeaderPatterns:
     party_line_markers: tuple[str, ...]
     unlabeled_code: re.Pattern
     name_terminator: re.Pattern
+    buyer_markers: tuple[str, ...] = ()
     context_before: int = 50   # символов контекста слева от кода
     context_after: int = 25    # и справа (двухколонные формы: две стороны на одной строке)
 
@@ -29,7 +30,8 @@ class HeaderExtractor:
         return DocumentHeader(
             doc_number=number,
             doc_date=doc_date,
-            raw_seller_name=self._seller_name(lines, p),
+            raw_seller_name=self._party_name(lines, p, p.seller_markers),
+            raw_buyer_name=self._party_name(lines, p, p.buyer_markers),
             recognized_identifiers=self._identifiers(lines, p),
         )
 
@@ -64,9 +66,9 @@ class HeaderExtractor:
         except ValueError:      # 31.02.2026 и подобное
             return None
 
-    # продавец: текст после первого найденного слова-маркера, до терминатора
-    def _seller_name(self, lines: list[str], p: HeaderPatterns) -> str | None:
-        for marker in p.seller_markers:
+    # сторона (продавец/покупатель): текст после первого найденного слова-маркера, до терминатора
+    def _party_name(self, lines: list[str], p: HeaderPatterns, markers: tuple[str, ...]) -> str | None:
+        for marker in markers:
             rx = re.compile(rf"(?<!\w){re.escape(marker)}(?!\w)\s*:?\s*(.+)", re.IGNORECASE)
             for line in lines:
                 m = rx.search(line)
@@ -98,6 +100,13 @@ class HeaderExtractor:
                 for rx in patterns:
                     for m in rx.finditer(line):
                         add(idx, m, id_type, line)
+            if idx + 1 < len(lines):
+                joined = line + " " + lines[idx + 1]
+                for id_type, patterns in p.identifiers.items():
+                    for rx in patterns:
+                        for m in rx.finditer(joined):
+                            if m.start(1) > len(line):        # число уже в следующей строке; остальное нашли выше
+                                add(idx, m, id_type, joined)
             if any(line.lower().lstrip().startswith(mk) for mk in p.party_line_markers):
                 for m in p.unlabeled_code.finditer(line):
                     add(idx, m, "EDRPOU" if len(m.group(1)) == 8 else "DRFO", line)

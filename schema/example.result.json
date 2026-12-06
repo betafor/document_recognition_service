@@ -12,6 +12,7 @@
     "number": "8632",
     "date": "2026-08-28",
     "seller_name": "ООО \"Тест\"",
+    "buyer_name": "ООО \"Наша фирма\"",
     "prices_include_vat": true,
     "identifiers": [
       {

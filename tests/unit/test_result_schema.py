@@ -50,7 +50,7 @@ def test_result_has_all_keys_with_nulls_present():
     assert data["schema"] == "drs.result" and data["schema_version"] == "1.0"
     assert data["document"] == {
         "kind": "delivery_note", "number": "77", "date": "2026-11-11", "seller_name": None,
-        "prices_include_vat": None,
+        "buyer_name": None, "prices_include_vat": None,
         "identifiers": [{"type": "EDRPOU", "value": "12345678", "source_text": "код за ЄДРПОУ 12345678"}]}
     row = data["goods_rows"][0]
     assert set(row) == set(build_result_schema()["$defs"]["ResultRow"]["properties"])

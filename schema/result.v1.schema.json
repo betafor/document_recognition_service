@@ -24,6 +24,19 @@
     "ResultDocument": {
       "description": "Header data of the recognized document.",
       "properties": {
+        "buyer_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Buyer (recipient) name as printed, after the words 'Buyer'/'Recipient'; null if not found. Helps the client to find its own organization when the document prints no codes for it.",
+          "title": "Buyer Name"
+        },
         "date": {
           "anyOf": [
             {
@@ -87,6 +100,7 @@
         }
       },
       "required": [
+        "buyer_name",
         "date",
         "identifiers",
         "kind",
