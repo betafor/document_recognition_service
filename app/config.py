@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     RAW_NAME_RETENTION_DAYS: int = 30
     ANONYMIZE_EVERY_SECONDS: float = 3600.0   # как часто воркер подчищает просроченные
     MAX_UPLOAD_MB: int = 20  # потолок размера файла; больше -> 413
+    # Скан/фото (OCR). По умолчанию ВЫКЛЮЧЕНО: нужен Tesseract с языковыми данными в образе
+    # (tesseract-ocr, ukr, rus, eng, pol), и объём согласуется с заказчиком отдельно.
+    OCR_ENABLED: bool = False
 
     EMBEDDING_MODEL_ENDPOINT: str = ""  # заполним на Этапе matching
 
