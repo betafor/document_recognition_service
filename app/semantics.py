@@ -145,7 +145,7 @@ class ColumnMeaningAssigner:
         roles: dict[int, ColumnRole] = {}
 
         for col_idx in range(len(header_row)):
-            header_text = str(header_row[col_idx] or "").lower()
+            header_text = " ".join(str(header_row[col_idx] or "").lower().split())   # переносы строк в заголовке -> пробел
 
             best_role, best_score = ColumnRole.UNKNOWN, 0
             for role, keywords in role_keywords.items():
