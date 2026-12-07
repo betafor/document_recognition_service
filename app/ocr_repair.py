@@ -60,5 +60,23 @@ def repair_line_numbers(line: ParsedLine) -> bool:
     return True
 
 
+def repair_lost_leading_digits(line: ParsedLine) -> bool:
+    """Галочка или пометка от руки закрыла первую цифру количества («2 500» прочитано как «500»). Исправляем,
+    только если сумма / цена даёт целое количество, которое оканчивается на прочитанное и длиннее его
+    (7242,99 / 2,8972 = 2500, прочитано 500), и это единственное объяснение: количество × цена = сумма."""
+    q, p, a = line.quantity, line.price, line.amount
+    if q is None or p is None or a is None or p <= 0 or not _is_whole(q) or _fits(q, p, a):
+        return False
+    guess = a / p
+    # допуск: цена и сумма округлены, поэтому частное чуть отличается от целого
+    whole = round(guess)
+    if whole <= q or abs(guess - whole) > max(0.01, 0.001 * whole) or not _fits(whole, p, a):
+        return False
+    if not str(int(whole)).endswith(str(int(q))):
+        return False
+    line.quantity = float(whole)
+    return True
+
+
 def repair_lines(lines: list[ParsedLine]) -> int:
-    return sum(1 for ln in lines if repair_line_numbers(ln))
+    return sum(1 for ln in lines if repair_line_numbers(ln) or repair_lost_leading_digits(ln))

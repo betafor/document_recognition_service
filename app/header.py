@@ -52,6 +52,34 @@ class HeaderExtractor:
                 parsed = self._to_iso(m, p.months)
                 if parsed:
                     return (m.group("num") or m.group("num_pl")).strip(), parsed
+        return self._number_and_date_ocr(lines, p)
+
+    # Запасной путь для текста после OCR: знак «№» часто читается как «Ne», «No», «Ме», а между номером и датой
+    # вместо «від» бывает мусор. Берём номер после такого знака и первую дату в той же строке правее него.
+    # Строки договора и основания пропускаем целиком: их номер и дата - не документа.
+    _SIGN_OCR = re.compile(r"(?<!\w)(?:№|N[eoоº°еє]|Ме)\.?\s*(?P<num>\d[\w/-]*)", re.IGNORECASE)
+    _DATE_TEXT = re.compile(r"(?<!\d)(?P<d>\d{1,2})\s+(?P<m>[а-яіїєґё]+)\s+(?P<y>\d{4})", re.IGNORECASE)
+    _DATE_DOTS = re.compile(r"(?<!\d)(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4})")
+
+    def _number_and_date_ocr(self, lines: list[str], p: HeaderPatterns) -> tuple[str | None, str | None]:
+        skip = tuple(p.basis_markers or ())
+        for line in lines:
+            low = line.lower()
+            if skip and any(mk in low for mk in skip):
+                continue
+            sign = self._SIGN_OCR.search(line)
+            if not sign:
+                continue
+            tail = line[sign.end():]
+            try:
+                m = self._DATE_TEXT.search(tail)
+                if m and p.months.get(m.group("m").lower()):
+                    return sign.group("num"), date(int(m.group("y")), p.months[m.group("m").lower()], int(m.group("d"))).isoformat()
+                m = self._DATE_DOTS.search(tail)
+                if m:
+                    return sign.group("num"), date(int(m.group("y")), int(m.group("m")), int(m.group("d"))).isoformat()
+            except ValueError:
+                continue
         return None, None
 
     @staticmethod
@@ -78,7 +106,7 @@ class HeaderExtractor:
                     continue
                 tail = m.group(1)
                 cut = p.name_terminator.search(tail)
-                name = (tail[:cut.start()] if cut else tail).strip(" ,:;*-–—")
+                name = (tail[:cut.start()] if cut else tail).strip(" ,:;*-–—|")
                 if sum(ch.isalpha() for ch in name) >= 3:   # "-" и пустые поля не берём
                     return name
         return None

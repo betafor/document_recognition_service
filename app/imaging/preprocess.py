@@ -254,6 +254,72 @@ def binarize(gray_flat: np.ndarray) -> np.ndarray:
     return cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 41, 12)
 
 
+MIN_TABLE_AREA_RATIO = 0.015     # таблица для выпрямления: не меньше 1,5% кадра и не уже 6% его ширины
+PERSPECTIVE_MIN_LEN_RATIO = 0.015   # противоположные стороны таблицы различаются по длине больше чем на 1,5%
+PERSPECTIVE_MIN_ANGLE_DEG = 0.8     # или не параллельны больше чем на 0,8°
+MAX_CANVAS_GROWTH = 1.6             # выпрямленный кадр не больше чем в 1,6 раза по стороне
+
+
+def find_table_quad(gray: np.ndarray) -> np.ndarray | None:
+    """Четыре угла самой большой таблицы с линиями сетки (TL, TR, BR, BL) или None.
+    Таблица на фото, снятом под углом, - трапеция: по ней и выпрямляем кадр."""
+    h, w = gray.shape
+    ink = cv2.bitwise_not(binarize(gray))
+    horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(w // 25, 40), 1)))
+    vert = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(h // 60, 30))))
+    glued = cv2.dilate(cv2.bitwise_or(horiz, vert), cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9)))
+    contours, _ = cv2.findContours(glued, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best, best_area = None, 0.0
+    for cnt in contours:
+        x, y, bw, bh = cv2.boundingRect(cnt)
+        if bw * bh < MIN_TABLE_AREA_RATIO * w * h or bw < 0.06 * w:
+            continue
+        # настоящая таблица: несколько длинных горизонталей и хотя бы пара вертикалей (рамки листа и подчёркивания не в счёт)
+        hy = np.flatnonzero((horiz[y:y + bh, x:x + bw] > 0).sum(axis=1) >= 0.5 * bw)
+        vx = np.flatnonzero((vert[y:y + bh, x:x + bw] > 0).sum(axis=0) >= 0.25 * bh)
+        if len(np.unique(hy // 6)) < 4 or len(np.unique(vx // 6)) < 3:
+            continue
+        hull = cv2.convexHull(cnt)
+        area = cv2.contourArea(hull)
+        if area > best_area:
+            best, best_area = hull.reshape(-1, 2).astype(np.float32), area
+    if best is None:
+        return None
+    s, d = best.sum(axis=1), best[:, 0] - best[:, 1]
+    return np.array([best[s.argmin()], best[d.argmax()], best[s.argmax()], best[d.argmin()]], dtype=np.float32)
+
+
+def _edge(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
+    v = b - a
+    return float(np.hypot(*v)), float(np.degrees(np.arctan2(v[1], v[0])))
+
+
+def rectify_by_table(gray: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Если таблица снята с перспективой (стороны не параллельны), выпрямляет кадр так, чтобы таблица стала
+    прямоугольником. Нет таблицы или перекос мал - возвращает кадр как есть."""
+    quad = find_table_quad(gray)
+    if quad is None:
+        return gray, False
+    tl, tr, br, bl = quad
+    top, top_a = _edge(tl, tr); bot, bot_a = _edge(bl, br)
+    left, left_a = _edge(tl, bl); right, right_a = _edge(tr, br)
+    len_diff = max(abs(top - bot) / max(top, bot), abs(left - right) / max(left, right))
+    angle_diff = max(abs(top_a - bot_a), abs(left_a - right_a))
+    if len_diff < PERSPECTIVE_MIN_LEN_RATIO and angle_diff < PERSPECTIVE_MIN_ANGLE_DEG:
+        return gray, False
+    tw, th = (top + bot) / 2, (left + right) / 2
+    target = np.array([[tl[0], tl[1]], [tl[0] + tw, tl[1]], [tl[0] + tw, tl[1] + th], [tl[0], tl[1] + th]], dtype=np.float32)
+    H = cv2.getPerspectiveTransform(quad, target)
+    h, w = gray.shape
+    corners = cv2.perspectiveTransform(np.array([[[0, 0], [w, 0], [w, h], [0, h]]], dtype=np.float32), H)[0]
+    # холст по образам углов кадра, но не больше разумного: сильное растяжение краёв не нужно, лист в кадре, а не весь кадр
+    x0, y0 = np.maximum(corners.min(axis=0), [-0.15 * w, -0.15 * h])
+    x1, y1 = np.minimum(corners.max(axis=0), [1.15 * w, 1.15 * h])
+    out_w, out_h = int(min(x1 - x0, MAX_CANVAS_GROWTH * w)), int(min(y1 - y0, MAX_CANVAS_GROWTH * h))
+    shift = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], dtype=np.float64)
+    return cv2.warpPerspective(gray, shift @ H, (out_w, out_h), flags=cv2.INTER_CUBIC, borderValue=255), True
+
+
 def preprocess_page(img: np.ndarray, output_long_side: int = OUTPUT_LONG_SIDE) -> PreprocessResult:
     """Картинка (BGR/серая/BGRA, uint8) -> выровненная серая + бинарная и отчёт."""
     report = PreprocessReport()
@@ -280,6 +346,11 @@ def preprocess_page(img: np.ndarray, output_long_side: int = OUTPUT_LONG_SIDE) -
         gray, _ = _resize_long_side(gray, output_long_side)
         report.skew_deg = angle
         report.steps.append("deskew")
+
+    gray, rectified = rectify_by_table(gray)
+    if rectified:
+        gray, _ = _resize_long_side(gray, output_long_side)
+        report.steps.append("table_perspective")
 
     score = upside_down_score(gray)
     report.orientation_score = score

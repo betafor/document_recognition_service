@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from dataclasses import dataclass
 
 import cv2
@@ -20,6 +21,7 @@ from app.models import DocumentClass, ExtractedDocument, ExtractedPage, Extracte
 
 OCR_LANGS = os.environ.get("OCR_LANGS", "ukr+rus+eng+pol")
 PAGE_SHORT_SIDE_PT = 595.0           # координаты слов приводим к «точкам» A4 (короткая сторона 595 pt)
+MIN_TEXT_WORD_CONF = 0.30            # в строки текста (вне таблиц) берём слова с уверенностью не ниже 30%
 MIN_WORD_CONF = 0                    # слова с отрицательной уверенностью Tesseract выкидываем
 MIN_TABLE_AREA_RATIO = 0.015
 MIN_TABLE_HLINES, MIN_TABLE_VLINES = 3, 2
@@ -61,6 +63,19 @@ def _merge_positions(values: list[int], gap: int) -> list[int]:
     return [int(round(sum(g) / len(g))) for g in out]
 
 
+EDGE_MERGE_GAP = 14      # линия рядом с краем рамки на фото - тот же край (рамка чуть не прямая), а не отдельная колонка
+
+
+def _merge_edges(positions: list[int]) -> list[int]:
+    """Крайняя линия и край рамки, которые отстоят меньше EDGE_MERGE_GAP, сливаем в одну."""
+    pos = list(positions)
+    if len(pos) > 2 and pos[1] - pos[0] <= EDGE_MERGE_GAP:
+        pos[:2] = [int(round((pos[0] + pos[1]) / 2))]
+    if len(pos) > 2 and pos[-1] - pos[-2] <= EDGE_MERGE_GAP:
+        pos[-2:] = [int(round((pos[-2] + pos[-1]) / 2))]
+    return pos
+
+
 def line_masks(binary: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Горизонтальные и вертикальные линии (255 там, где линия) на чёрно-белой странице."""
     h, w = binary.shape
@@ -68,6 +83,28 @@ def line_masks(binary: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(w // 25, 40), 1)))
     vert = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(h // 60, 30))))
     return horiz, vert
+
+
+def _drop_shells(tables: list[GridTable]) -> list[GridTable]:
+    """На фото линии листа и подчёркивания заголовка склеиваются с настоящей таблицей в одну «большую таблицу»,
+    которая забирает слова шапки. Такую оболочку выкидываем: она содержит другую таблицу, а в её строках вне
+    этой таблицы вертикальных разделителей нет."""
+    def shell(outer: GridTable) -> bool:
+        for inner in tables:
+            if inner is outer or not (outer.x0 <= inner.x0 and outer.y0 <= inner.y0
+                                      and inner.x1 <= outer.x1 and inner.y1 <= outer.y1):
+                continue
+            if (inner.x1 - inner.x0) * (inner.y1 - inner.y0) >= (outer.x1 - outer.x0) * (outer.y1 - outer.y0):
+                continue
+            if outer.seps is None:
+                continue
+            inner_cols = max(len(outer.col_lines) - 2, 1)
+            outside = [r for r in range(len(outer.row_lines) - 1)
+                       if outer.row_lines[r + 1] <= inner.y0 + 4 or outer.row_lines[r] >= inner.y1 - 4]
+            if not any(sum(outer.seps[r][1:-1]) >= 0.5 * inner_cols for r in outside):
+                return True
+        return False
+    return [t for t in tables if not shell(t)]
 
 
 def find_grid_tables(binary: np.ndarray) -> tuple[list[GridTable], np.ndarray]:
@@ -88,8 +125,8 @@ def find_grid_tables(binary: np.ndarray) -> tuple[list[GridTable], np.ndarray]:
         vx = np.flatnonzero((vert[y:y + bh, x:x + bw] > 0).sum(axis=0) >= 0.35 * bh)
         # края рамки тоже границы: у продолжения таблицы на следующей странице верхняя линия первой строки
         # может быть не нарисована, а вертикальные линии уходят выше первой горизонтальной
-        rows = _merge_positions([y + v for v in hy] + [y, y + bh - 1], 6)
-        cols = _merge_positions([x + v for v in vx] + [x, x + bw - 1], 6)
+        rows = _merge_edges(_merge_positions([y + v for v in hy] + [y, y + bh - 1], 6))
+        cols = _merge_edges(_merge_positions([x + v for v in vx] + [x, x + bw - 1], 6))
         if len(rows) < MIN_TABLE_HLINES or len(cols) < MIN_TABLE_VLINES:
             continue
         if len(cols) == 2 and bw > 0.3 * w:        # широкая «таблица» из одной колонки: рамка штампа или печати, не таблица
@@ -97,6 +134,7 @@ def find_grid_tables(binary: np.ndarray) -> tuple[list[GridTable], np.ndarray]:
         seps = [[float((vert[rows[r]:rows[r + 1] + 1, max(c - 2, 0):c + 3] > 0).any(axis=1).mean()) >= 0.5
                  for c in cols] for r in range(len(rows) - 1)]
         tables.append(GridTable(x, y, x + bw, y + bh, rows, cols, seps))
+    tables = _drop_shells(tables)
     tables.sort(key=lambda t: t.y0)
     return tables, cv2.dilate(cv2.bitwise_or(horiz, vert), np.ones((3, 3), np.uint8))
 
@@ -116,12 +154,33 @@ def ocr_words(gray: np.ndarray, page_number: int, scale: float) -> list[Word]:
     return words
 
 
+_NUMERIC_CELL = re.compile(r"[\d\s.,]+")
+_THOUSANDS_TAIL = re.compile(r"(?:^|\s)(\d{1,3}(?:\s\d{3})*(?:[.,]\d+)?)\s*$")
+
+
+def clean_cell_text(text: str | None) -> str | None:
+    """Мусор OCR в ячейке: строки без единой буквы или цифры («—», «|» от линий и галочек) выкидываем; в числовой
+    ячейке лишние цифры слева от группы тысяч («4239 7 242,99» -> «7 242,99») отбрасываем: число не может начинаться
+    с группы из четырёх цифр, когда дальше идут тройки."""
+    if not text:
+        return text
+    lines = [ln.strip(" |") for ln in text.split("\n") if any(ch.isalnum() for ch in ln)]
+    out = "\n".join(ln for ln in lines if ln) or None
+    if out and _NUMERIC_CELL.fullmatch(out) and len(out.split()) >= 2:
+        m = _THOUSANDS_TAIL.search(out)
+        if m and m.group(1) != out:
+            head = out[:m.start(1)].split()
+            if head and all(h.isdigit() for h in head):
+                out = m.group(1)
+    return out
+
+
 def _cell_text(cell_words: list[Word]) -> str | None:
     if not cell_words:
         return None
     ordered = sorted(cell_words, key=lambda w: (w.top, w.x0))
     lines = cluster_words_into_lines(ordered)
-    return "\n".join(" ".join(w.text for w in line) for line in lines) or None
+    return clean_cell_text("\n".join(" ".join(w.text for w in line) for line in lines) or None)
 
 
 REOCR_CONF = 85.0        # ячейка с уверенностью ниже этой (в %) распознаётся ещё раз крупнее
@@ -224,6 +283,8 @@ def extract_page(img_gray: np.ndarray, img_binary: np.ndarray, page_number: int)
         ids = {id(x) for x in inside}
         leftover = [wd for wd in leftover if id(wd) not in ids]
 
+    # слова вне таблиц с очень низкой уверенностью - стол, тени, края соседних листов: в строках шапки они только мешают
+    leftover = [wd for wd in leftover if wd.confidence >= MIN_TEXT_WORD_CONF]
     text_lines = [" ".join(wd.text for wd in line) for line in cluster_words_into_lines(leftover)]
     return ExtractedPage(page_number=page_number, tables=[tb for _, tb in sorted(table_rows_out, key=lambda x: x[0])], text_lines=text_lines, words=leftover)
 
