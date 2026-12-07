@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from app.models import ColumnRole, DocumentKind, ParsedLine, Word
-from app.patterns.column_patterns import VAT_EXCLUDED_MARKERS, VAT_INCLUDED_MARKERS
+from app.patterns.column_patterns import HANDWRITTEN_QUANTITY_MARKERS, VAT_EXCLUDED_MARKERS, VAT_INCLUDED_MARKERS
 from app.utils.float_utils import FloatUtils
 
 
@@ -113,6 +113,20 @@ def clean_table_cell(raw_cell: str | None) -> str | None:
 
 def clean_table_rows(raw_rows: list[list[str | None]]) -> list[list[str | None]]:
     return [[clean_table_cell(cell) for cell in row] for row in raw_rows]
+
+
+def parse_quantity_cell(value: str | None) -> float | None:
+    """Количество; если в ячейке есть рукописная правка («360 від руки: 280»), берётся число после метки."""
+    if value:
+        low = value.lower()
+        for marker in HANDWRITTEN_QUANTITY_MARKERS:
+            pos = low.find(marker)
+            if pos >= 0:
+                tail = value[pos + len(marker):].lstrip(" :\t")
+                number = parse_numeric_cell(tail)
+                if number is not None:
+                    return number
+    return parse_numeric_cell(value)
 
 
 def parse_numeric_cell(value: str | None) -> float | None:
@@ -241,7 +255,7 @@ def assemble_parsed_lines(
             unit_code=pick(cells, ColumnRole.UNIT_CODE),
             unit=pick(cells, ColumnRole.UNIT),
             vat_rate=pick(cells, ColumnRole.VAT_RATE),
-            quantity=parse_numeric_cell(pick(cells, ColumnRole.QUANTITY)),
+            quantity=parse_quantity_cell(pick(cells, ColumnRole.QUANTITY)),
             price=parse_numeric_cell(pick(cells, ColumnRole.PRICE)),
             amount=parse_numeric_cell(pick(cells, ColumnRole.AMOUNT)),
         ))

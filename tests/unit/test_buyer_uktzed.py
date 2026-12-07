@@ -49,3 +49,11 @@ def test_number_and_date_skip_basis_and_contract_lines():
              "Видаткова накладна № ЛМ000020398", "від 30 листопада 2026 р."]
     h = _header(lines)
     assert (h.doc_number, h.doc_date) == ("ЛМ000020398", "2026-11-30")
+
+
+def test_handwritten_quantity_correction_is_taken():
+    from app.semantics import parse_quantity_cell
+    assert parse_quantity_cell("360 від руки: 280") == 280
+    assert parse_quantity_cell("360 від руки: 280,5") == 280.5
+    assert parse_quantity_cell("360") == 360
+    assert parse_quantity_cell(None) is None
