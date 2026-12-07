@@ -257,6 +257,11 @@ def binarize(gray_flat: np.ndarray) -> np.ndarray:
 MIN_TABLE_AREA_RATIO = 0.015     # таблица для выпрямления: не меньше 1,5% кадра и не уже 6% его ширины
 PERSPECTIVE_MIN_LEN_RATIO = 0.01   # противоположные стороны таблицы различаются по длине больше чем на 1,5%
 PERSPECTIVE_MIN_ANGLE_DEG = 0.3     # или не параллельны больше чем на 0,3°
+MIN_TABLE_WIDTH_RATIO = 0.3          # верх и низ таблицы не уже 30% ширины кадра
+MIN_QUAD_AREA_RATIO = 0.04           # и вся она не меньше 4% площади кадра
+MAX_LEN_DIFF = 0.25                  # стороны отличаются не больше чем на 25%: дальше уже не фото листа под углом
+MAX_ANGLE_DIFF_DEG = 12.0
+MAX_WARP_SPAN = 2.0                  # образ кадра после выпрямления не больше чем вдвое шире и выше исходного
 MAX_CANVAS_GROWTH = 1.6             # выпрямленный кадр не больше чем в 1,6 раза по стороне
 
 
@@ -307,12 +312,20 @@ def rectify_by_table(gray: np.ndarray) -> tuple[np.ndarray, bool]:
     angle_diff = max(abs(top_a - bot_a), abs(left_a - right_a))
     if len_diff < PERSPECTIVE_MIN_LEN_RATIO and angle_diff < PERSPECTIVE_MIN_ANGLE_DEG:
         return gray, False
+    h, w = gray.shape
+    # «таблица» должна быть похожа на таблицу: заметной частью кадра, без дикого перекоса. Иначе это клавиатура,
+    # полосы или рамка листа, и выпрямление по ним портит снимок, а не исправляет.
+    if (min(top, bot) < MIN_TABLE_WIDTH_RATIO * w or cv2.contourArea(quad) < MIN_QUAD_AREA_RATIO * w * h
+            or len_diff > MAX_LEN_DIFF or angle_diff > MAX_ANGLE_DIFF_DEG):
+        return gray, False
     tw, th = (top + bot) / 2, (left + right) / 2
     target = np.array([[tl[0], tl[1]], [tl[0] + tw, tl[1]], [tl[0] + tw, tl[1] + th], [tl[0], tl[1] + th]], dtype=np.float32)
     H = cv2.getPerspectiveTransform(quad, target)
-    h, w = gray.shape
     corners = cv2.perspectiveTransform(np.array([[[0, 0], [w, 0], [w, h], [0, h]]], dtype=np.float32), H)[0]
     # холст по образам углов кадра, но не больше разумного: сильное растяжение краёв не нужно, лист в кадре, а не весь кадр
+    span = corners.max(axis=0) - corners.min(axis=0)
+    if span[0] > MAX_WARP_SPAN * w or span[1] > MAX_WARP_SPAN * h:      # кадр растягивается безумно: преобразование негодное
+        return gray, False
     x0, y0 = np.maximum(corners.min(axis=0), [-0.15 * w, -0.15 * h])
     x1, y1 = np.minimum(corners.max(axis=0), [1.15 * w, 1.15 * h])
     out_w, out_h = int(min(x1 - x0, MAX_CANVAS_GROWTH * w)), int(min(y1 - y0, MAX_CANVAS_GROWTH * h))
