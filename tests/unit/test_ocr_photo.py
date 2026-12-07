@@ -97,3 +97,12 @@ def test_ocr_number_with_letter_prefix_and_date_on_next_line():
     h = HeaderExtractor().extract(["Рахунок-фактура", "№ СФ-0011631 від 03.12.26",
                                    "Видаткова накладна Ме РН-0010331", "від 4 Грудня 2026 р."], p)
     assert (h.doc_number, h.doc_date) == ("РН-0010331", "2026-12-04")
+
+
+def test_edrpou_with_parenthetical_label_and_latin_ipn_label():
+    p = resolve_header_patterns(DocumentKind.NAKLADNA)
+    h = HeaderExtractor().extract(['ЄДРПОУ 37135507, тел. 044451-77-24', 'ІПН 371355010280, номер свідоцтва',
+                                   'Платник ЄДРПОУ (ДРФО) 38435147, обл. тел. 0442289513',
+                                   'INH 371355010280 в AT "КРЕДОБАНК"'], p)
+    values = {(i.type, i.value) for i in h.recognized_identifiers}
+    assert {("EDRPOU", "37135507"), ("EDRPOU", "38435147"), ("IPN", "371355010280")} <= values
