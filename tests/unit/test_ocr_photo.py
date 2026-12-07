@@ -90,3 +90,10 @@ def test_contract_line_is_not_taken_as_document_number():
     p = resolve_header_patterns(DocumentKind.NAKLADNA)
     h = HeaderExtractor().extract(["Договір: Ме 3 від 01.01.2023"], p)
     assert h.doc_number is None
+
+
+def test_ocr_number_with_letter_prefix_and_date_on_next_line():
+    p = resolve_header_patterns(DocumentKind.NAKLADNA)
+    h = HeaderExtractor().extract(["Рахунок-фактура", "№ СФ-0011631 від 03.12.26",
+                                   "Видаткова накладна Ме РН-0010331", "від 4 Грудня 2026 р."], p)
+    assert (h.doc_number, h.doc_date) == ("РН-0010331", "2026-12-04")
