@@ -17,10 +17,12 @@ import numpy as np
 
 from app.geometry import cluster_words_into_lines
 from app.imaging import PreprocessResult, preprocess_page
+from app.imaging.word_table import build_word_table
 from app.models import DocumentClass, ExtractedDocument, ExtractedPage, ExtractedTable, Word
 
 OCR_LANGS = os.environ.get("OCR_LANGS", "ukr+rus+eng+pol")
 PAGE_SHORT_SIDE_PT = 595.0           # координаты слов приводим к «точкам» A4 (короткая сторона 595 pt)
+WORD_TABLES = os.environ.get("OCR_WORD_TABLES", "1") == "1"   # таблица по словам; 0 - только по линиям сетки
 MIN_TEXT_WORD_CONF = 0.30            # в строки текста (вне таблиц) берём слова с уверенностью не ниже 30%
 MIN_WORD_CONF = 0                    # слова с отрицательной уверенностью Tesseract выкидываем
 MIN_TABLE_AREA_RATIO = 0.015
@@ -287,10 +289,43 @@ def extract_page(img_gray: np.ndarray, img_binary: np.ndarray, page_number: int)
         ids = {id(x) for x in inside}
         leftover = [wd for wd in leftover if id(wd) not in ids]
 
-    # слова вне таблиц с очень низкой уверенностью - стол, тени, края соседних листов: в строках шапки они только мешают
-    leftover = [wd for wd in leftover if wd.confidence >= MIN_TEXT_WORD_CONF]
-    text_lines = [" ".join(wd.text for wd in line) for line in cluster_words_into_lines(leftover)]
-    return ExtractedPage(page_number=page_number, tables=[tb for _, tb in sorted(table_rows_out, key=lambda x: x[0])], text_lines=text_lines, words=leftover)
+    # Две версии таблицы: по линиям сетки и по словам. На фото линии ненадёжны, а слова точны, но не всегда хватает
+    # опоры - берём ту, где больше строк сходится арифметически (количество * цена = сумма).
+    word_variant = None
+    if WORD_TABLES and tables:
+        area = [t for t in tables if (t.x1 - t.x0) * (t.y1 - t.y0) >= 0.04 * h * w]
+        if area:
+            bbox = (min(t.x0 for t in area) * scale, min(t.y0 for t in area) * scale,
+                    max(t.x1 for t in area) * scale, max(t.y1 for t in area) * scale)
+            inside_all = [wd for wd in words if bbox[0] <= (wd.x0 + wd.x1) / 2 <= bbox[2] and bbox[1] <= (wd.top + wd.bottom) / 2 <= bbox[3]]
+            built = build_word_table(inside_all, bbox)
+            if built:
+                wrows, used = built
+                ids = {id(x) for x in used}
+                word_variant = ([wd for wd in words if id(wd) not in ids], [(bbox[1], ExtractedTable(rows=wrows))])
+
+    def page_of(left: list[Word], tbls: list[tuple[float, ExtractedTable]]) -> ExtractedPage:
+        # слова вне таблиц с очень низкой уверенностью - стол, тени, края соседних листов: в строках шапки они только мешают
+        left = [wd for wd in left if wd.confidence >= MIN_TEXT_WORD_CONF]
+        lines = [" ".join(wd.text for wd in ln) for ln in cluster_words_into_lines(left)]
+        return ExtractedPage(page_number=page_number, tables=[tb for _, tb in sorted(tbls, key=lambda x: x[0])], text_lines=lines, words=left)
+
+    grid_page = page_of(leftover, table_rows_out)
+    if word_variant is None:
+        return grid_page
+    word_page = page_of(*word_variant)
+    return word_page if _consistent_lines(word_page) > _consistent_lines(grid_page) else grid_page
+
+
+def _consistent_lines(page: ExtractedPage) -> int:
+    """Сколько строк страницы читаются целиком и сходятся: количество * цена = сумма."""
+    from app.pipeline import parse_extracted
+    try:
+        doc = ExtractedDocument.build(DocumentClass.SCANNED_IMAGE, [page], extractor="tesseract")
+        lines = parse_extracted(doc).lines
+    except Exception:                                                     # noqa: BLE001
+        return 0
+    return sum(1 for ln in lines if None not in (ln.quantity, ln.price, ln.amount) and abs(ln.quantity * ln.price - ln.amount) <= max(0.02, 0.0005 * abs(ln.amount)))
 
 
 class OcrImageController:
