@@ -19,6 +19,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ConfirmedLinkORM, MatchStatus, NomenclatureORM, ParsedLine, ResultRow
+from app.ranking import rank_candidates, stems_of
 from app.normalize import normalize_name
 
 # Порог похожести кандидата и их число. 0.30 — значение pg_trgm.similarity_threshold по умолчанию,
@@ -61,23 +62,37 @@ async def _exact_name_matches(session: AsyncSession, database_id: str, names: se
     return found
 
 
+POOL_SIZE = 30          # сколько ближайших по триграммам позиций брать на переоценку
+STEM_POOL_SIZE = 300    # и сколько позиций, содержащих основы слов названия
+
+
 async def _trigram_candidates(session: AsyncSession, database_id: str, name: str) -> list[tuple[UUID, float]]:
-    """Похожие по триграммам позиции клиента, лучшие первыми (оператор `%` использует индекс)."""
+    """Кандидаты для строки: пул из близких по триграммам позиций (`<->` использует индекс) и позиций с общими
+    основами слов (находит «Серветка спиртова ВОЛЕС (60*30мм)» для длинного названия поставщика, где сходство по
+    триграммам мало), затем переоценка по словам и числам (см. ranking.py). Лучшие первыми."""
+    stems = sorted(stems_of(name), key=len, reverse=True)[:6]
+    stem_sql = " OR ".join(f"name_norm LIKE :s{i}" for i in range(len(stems))) or "FALSE"
+    params = {"db": database_id, "name": name, "lim": POOL_SIZE, "slim": STEM_POOL_SIZE}
+    params.update({f"s{i}": f"%{st}%" for i, st in enumerate(stems)})
     try:
         result = await session.execute(
             text(
-                "SELECT item_guid, similarity(name_norm, :name) AS sim FROM nomenclature "
-                "WHERE database_id = :db AND name_norm % :name "
-                "ORDER BY sim DESC, item_guid LIMIT :lim"
+                "SELECT item_guid, name_norm, similarity(name_norm, :name) AS sim FROM ("
+                " (SELECT item_guid, name_norm FROM nomenclature WHERE database_id = :db "
+                "  ORDER BY name_norm <-> :name LIMIT :lim)"
+                " UNION "
+                f" (SELECT item_guid, name_norm FROM nomenclature WHERE database_id = :db AND ({stem_sql}) LIMIT :slim)"
+                ") pool"
             ),
-            {"db": database_id, "name": name, "lim": MAX_CANDIDATES},
+            params,
         )
     except ProgrammingError as exc:
         if "similarity" in str(exc) or "operator does not exist" in str(exc):
             raise RuntimeError("The pg_trgm extension is not installed in the database: "
                                "ask the DBA to run CREATE EXTENSION pg_trgm") from exc
         raise
-    return [(guid, round(float(sim), 2)) for guid, sim in result.all()]
+    pool = [(guid, nm, float(sim)) for guid, nm, sim in result.all()]
+    return rank_candidates(name, pool, MAX_CANDIDATES)
 
 
 def _row(ln: ParsedLine, status: MatchStatus, item_guid, confidence: float,
