@@ -113,6 +113,7 @@ def resolve_header_patterns(kind: DocumentKind):
         months=hp.MONTHS,
         identifiers=hp.IDENTIFIER_PATTERNS,
         seller_markers=hp.SELLER_MARKERS_BY_KIND.get(kind, hp.DEFAULT_SELLER_MARKERS),
+        basis_markers=hp.BASIS_LINE_MARKERS,
         buyer_markers=hp.BUYER_MARKERS_BY_KIND.get(kind, hp.DEFAULT_BUYER_MARKERS),
         party_line_markers=hp.PARTY_LINE_MARKERS_BY_KIND.get(kind, ()),
         unlabeled_code=hp.UNLABELED_CODE,
