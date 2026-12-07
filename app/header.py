@@ -61,6 +61,8 @@ class HeaderExtractor:
     _SIGN_OCR = re.compile(r"(?<!\w)(?:№|N[eoоº°еє]|Ме)\.?\s*(?P<num>[^\s]*\d[^\s]*)", re.IGNORECASE)
     _DATE_TEXT = re.compile(r"(?<!\d)(?P<d>\d{1,2})\s+(?P<m>[а-яіїєґё]+)\s+(?P<y>\d{4})", re.IGNORECASE)
     _DATE_DOTS = re.compile(r"(?<!\d)(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4})")
+    # строки-ссылки на другие документы («Розр. док.: Рахунок на оплату покупцю № 2878 …»): их номер - не документа
+    _REFERENCE_MARKERS = ("рахунок", "замовлен", "розр", "расчёт", "заказ")
     _DATE_LEAD = re.compile(r"^\W*(?:від|от)?\W*", re.IGNORECASE)
 
     def _date_in(self, text: str, p: HeaderPatterns) -> str | None:
@@ -79,7 +81,7 @@ class HeaderExtractor:
         skip = tuple(p.basis_markers or ())
         for i, line in enumerate(lines):
             low = line.lower()
-            if skip and any(mk in low for mk in skip):
+            if (skip and any(mk in low for mk in skip)) or any(mk in low for mk in self._REFERENCE_MARKERS):
                 continue
             sign = self._SIGN_OCR.search(line)
             if not sign or sum(ch.isalpha() for ch in line[:sign.start()]) < 6:
