@@ -20,6 +20,7 @@ class HeaderPatterns:
     unlabeled_code: re.Pattern
     name_terminator: re.Pattern
     buyer_markers: tuple[str, ...] = ()
+    basis_markers: tuple[str, ...] = ()
     context_before: int = 50   # символов контекста слева от кода
     context_after: int = 25    # и справа (двухколонные формы: две стороны на одной строке)
 
@@ -37,6 +38,7 @@ class HeaderExtractor:
 
     # номер и дата: первое подходящее совпадение = заголовок документа
     def _number_and_date(self, lines: list[str], p: HeaderPatterns) -> tuple[str | None, str | None]:
+        lines = [ln for ln in lines if not ln.lower().lstrip().startswith(p.basis_markers)] if p.basis_markers else lines
         for line in lines:
             for m in p.number_and_date.finditer(line):
                 parsed = self._to_iso(m, p.months)

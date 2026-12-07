@@ -41,3 +41,11 @@ def test_uktzed_column_is_not_name_even_with_line_breaks():
     roles = ColumnMeaningAssigner().assign(header, rows, ROLE_KEYWORDS)
     assert roles[2] == ColumnRole.UNKNOWN
     assert roles[3] == ColumnRole.NOMENCLATURE
+
+
+def test_number_and_date_skip_basis_and_contract_lines():
+    lines = ['Постачальник ТОВ "Ла Мед"', "Підстава Рахунок-фактура № ЛМ000021924 від 27.11.2026",
+             "Умова продажу договір поставки № КВ-756 від 10.08.2021",
+             "Видаткова накладна № ЛМ000020398", "від 30 листопада 2026 р."]
+    h = _header(lines)
+    assert (h.doc_number, h.doc_date) == ("ЛМ000020398", "2026-11-30")
