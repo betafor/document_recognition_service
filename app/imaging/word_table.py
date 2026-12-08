@@ -218,7 +218,12 @@ def _build(words: list[Word], bbox: tuple[float, float, float, float]):
     cols = [c for c in roles if c is not None]
     out: list[list[str | None]] = [["№", "Найменування", "Кількість", "Ціна", "Сума"]]
     for (name_words, _), vals, r in zip(tails, table, rows):
-        out.append([r[2], text(name_words)] + [_canonical(vals[k]) for k in roles])
+        cells = [_canonical(vals[k]) for k in roles]
+        q, p, a = (to_float(c) for c in cells)
+        holds = None not in (q, p, a) and abs(q * p - a) <= max(0.02, 0.0005 * abs(a))
+        if not holds and not name_words and r[2] is None:
+            continue                                     # ни названия, ни номера, ни арифметики: это реквизиты или шапка, не запись
+        out.append([r[2], text(name_words)] + cells)
     return out, used
 
 
@@ -322,7 +327,9 @@ def _roles(table: list[list[str | None]]):
     best, best_score = None, 0
     triples = [(i, j, k) for i in range(n) for j in range(n) for k in range(n) if len({i, j, k}) == 3 and i < k and j < k] if n >= 3 else []
     for i, j, k in triples:
-        ok = sum(1 for r in vals if None not in (r[i], r[j], r[k]) and abs(r[i] * r[j] - r[k]) <= max(0.02, 0.0005 * abs(r[k])))
+        # сумма с потерянным разделителем («261682» вместо «2616.82») тоже подтверждает колонки: потом её исправит _fix_decimals
+        ok = sum(1 for r in vals if None not in (r[i], r[j], r[k])
+                 and any(abs(r[i] * r[j] - r[k] / d) <= max(0.02, 0.0005 * abs(r[k]) / d) for d in (1, 10, 100, 1000)))
         # количество часто не прочитано: тогда колонки проверяем по делимости суммы на цену
         div = sum(1 for r in vals if None not in (r[j], r[k]) and r[j] > 0 and abs(r[k] / r[j] - round(r[k] / r[j])) <= 0.004 and r[k] / r[j] >= 1)
         score = ok + 0.5 * div

@@ -30,3 +30,10 @@ def test_tail_reads_numbers_from_right_and_joins_thousands():
     rest, nums = _tail(ws)
     assert [n[0] for n in nums] == ["12", "916,66", "10999.92"]
     assert [w.text for w in rest] == ["Товар"]
+
+
+def test_fix_decimals_only_when_arithmetic_agrees():
+    from app.imaging.word_table import _fix_decimals
+    assert _fix_decimals("28", "93.458", "261682") == ("93.458", "2616.82")
+    assert _fix_decimals("100", "5700000", "5700.00")[0] == "57"
+    assert _fix_decimals("5", "10", "53") == ("10", "53")
