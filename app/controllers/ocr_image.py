@@ -17,6 +17,7 @@ import numpy as np
 
 from app.geometry import cluster_words_into_lines
 from app.imaging import PreprocessResult, preprocess_page
+from app.imaging import number_ocr
 from app.imaging.word_table import build_word_table
 from app.models import DocumentClass, ExtractedDocument, ExtractedPage, ExtractedTable, Word
 
@@ -277,6 +278,8 @@ def extract_page(img_gray: np.ndarray, img_binary: np.ndarray, page_number: int)
     clean = img_gray.copy()
     clean[lines_mask > 0] = 255                      # линии сетки мешают распознаванию букв рядом
     words = ocr_words(clean, page_number, scale)
+    if number_ocr.available():
+        words = number_ocr.merge_numbers(words, number_ocr.number_words(clean, page_number, scale))
 
     table_rows_out: list[tuple[int, ExtractedTable]] = []
     leftover: list[Word] = list(words)

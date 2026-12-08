@@ -148,15 +148,23 @@ def build_word_table(words: list[Word], bbox: tuple[float, float, float, float])
 
     used = list(header) + used_all
     table = [[None] * (n_num - len(nums)) + [v for v, _, _, _ in nums] for _, nums in tails]
+    keep_idx = [i for i, row in enumerate(table) if sum(v is not None for v in row) >= 2]      # пустые и обрывочные строки - не записи
+    if len(keep_idx) < MIN_ROWS:
+        return None
+    tails = [tails[i] for i in keep_idx]
+    rows = [rows[i] for i in keep_idx]
+    table = [table[i] for i in keep_idx]
     roles = _roles(table)
     if roles is None:
         return None                                      # арифметика не сходится - это не таблица, оставляем сеточный разбор
+    for row in table:
+        row[roles[1]], row[roles[2]] = _fix_decimals(row[roles[0]], row[roles[1]], row[roles[2]])
     for row in table:                                    # количество не прочиталось или не сходится - берём сумма / цена, если делится нацело
         row[roles[0]] = _qty_by_sum(row[roles[0]], row[roles[1]], row[roles[2]])
     cols = [c for c in roles if c is not None]
     out: list[list[str | None]] = [["№", "Найменування", "Кількість", "Ціна", "Сума"]]
     for (name_words, _), vals, r in zip(tails, table, rows):
-        out.append([r[2], text(name_words), vals[roles[0]], vals[roles[1]], vals[roles[2]]])
+        out.append([r[2], text(name_words)] + [_canonical(vals[k]) for k in roles])
     return out, used
 
 
@@ -213,6 +221,14 @@ def to_float(v: str | None) -> float | None:
 MIN_CONSISTENT = 0.5
 
 
+def _canonical(v: str | None) -> str | None:
+    """Число в однозначной записи с точкой: «5000.000» и «0.600000» разбор документов иначе принимает за тысячи."""
+    f = to_float(v)
+    if f is None:
+        return v
+    return f"{f:.6f}".rstrip("0").rstrip(".")
+
+
 def _qty_by_sum(qty: str | None, price: str | None, amount: str | None) -> str | None:
     q, p, a = to_float(qty), to_float(price), to_float(amount)
     if p is None or a is None or p <= 0 or a <= 0:
@@ -223,6 +239,17 @@ def _qty_by_sum(qty: str | None, price: str | None, amount: str | None) -> str |
     if abs(ratio - round(ratio)) <= 0.004 and round(ratio) >= 1:
         return str(int(round(ratio)))
     return qty
+
+
+def _fix_decimals(qty: str | None, price: str | None, amount: str | None):
+    """Модель потеряла десятичный разделитель: «803790» вместо «8037.90». Возвращаем исправленное, если по арифметике это он."""
+    q, p, a = to_float(qty), to_float(price), to_float(amount)
+    if q and p and a and abs(q * p - a) > max(0.02, 0.0005 * a):
+        if not re.search(r"[.,]", amount or "") and abs(q * p - a / 100) <= max(0.02, 0.0005 * a / 100):
+            amount = f"{a / 100:.2f}"
+        elif not re.search(r"[.,]", price or "") and abs(q * p / 100 - p / 100 * q) < 1e-9 and abs(q * p / 100 - a) <= max(0.02, 0.0005 * a):
+            price = f"{p / 100:.2f}"
+    return price, amount
 
 
 def _roles(table: list[list[str | None]]):
