@@ -91,18 +91,31 @@ def build_word_table(words: list[Word], bbox: tuple[float, float, float, float])
     # шапка таблицы - несколько строк прямо над первой строкой данных; всё, что выше (реквизиты, заголовок), - не таблица
     head_lines = [ln for ln, _, _ in infos[:first] if acy[0] - sum((w.top + w.bottom) / 2 for w in ln) / len(ln) <= HEADER_LINES * pitch]
     header = [w for ln in head_lines for w in ln]
-    rows = []                                              # [(слова названия, числа, левое слово-номер)]
-    for i in anchors:
-        ln, rest, nums = infos[i]
-        rows.append([list(rest), nums, None])
+    # Одна запись могла распасться на две строки текста (часть чисел чуть выше или ниже): склеиваем якоря ближе 0,55 шага
+    cnt = [len(infos[i][2]) for i in anchors]
+    n_est = max(set(cnt), key=lambda c: (cnt.count(c), c))                   # обычное число чисел в записи
+    groups: list[list[int]] = []
+    last_cy = None
+    for idx, i in enumerate(anchors):
+        # склеиваем, только если куски дополняют друг друга: вместе не больше обычного числа чисел
+        if (groups and last_cy is not None and acy[idx] - last_cy < 0.55 * pitch
+                and sum(len(infos[j][2]) for j in groups[-1]) + len(infos[i][2]) <= n_est):
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+        last_cy = acy[idx]
+    rows = []                                              # [(слова записи, числа, левое слово-номер)]
+    for grp in groups:
+        rows.append([[w for i in grp for w in infos[i][0]], [], None])
     # строки без чисел между якорями - продолжение названия ближайшей строки (по высоте)
     cy = lambda ln: sum((w.top + w.bottom) / 2 for w in ln) / len(ln)          # noqa: E731
-    anchor_cy = [cy(infos[i][0]) for i in anchors]
+    anchor_cy = [sum(cy(infos[i][0]) for i in grp) / len(grp) for grp in groups]
+    in_group = {i for grp in groups for i in grp}
     for i in range(first, last + 1):
-        if i in anchors:
+        if i in in_group:
             continue
         ln = infos[i][0]
-        k = min(range(len(anchors)), key=lambda j: abs(anchor_cy[j] - cy(ln)))
+        k = min(range(len(groups)), key=lambda j: abs(anchor_cy[j] - cy(ln)))
         if abs(anchor_cy[k] - cy(ln)) <= 1.6 * text_h:
             rows[k][0] += ln
     for r in rows:                                          # количество могло оказаться на соседней строке: хвост считаем заново
@@ -192,8 +205,8 @@ def _tail(words: list[Word]):
                 group = [ws[i - 1], ws[i]]
                 i -= 1
             nums.append((t, group[-1].x1, group[0].x0, group))
-        elif nums and _UNIT.match(t):
-            pass                                                         # единица измерения между числами: шт, пак
+        elif _UNIT.match(t) and len(t) <= 4:
+            pass                                                         # единица измерения между числами (шт, пак) и мусор справа от них
         else:
             break
         i -= 1
@@ -242,13 +255,20 @@ def _qty_by_sum(qty: str | None, price: str | None, amount: str | None) -> str |
 
 
 def _fix_decimals(qty: str | None, price: str | None, amount: str | None):
-    """Модель потеряла десятичный разделитель: «803790» вместо «8037.90». Возвращаем исправленное, если по арифметике это он."""
+    """Модель потеряла десятичный разделитель: «803790» вместо «8037.90», «5700000» вместо «57.0000».
+    Исправляем, только если арифметика строки после этого сходится."""
     q, p, a = to_float(qty), to_float(price), to_float(amount)
-    if q and p and a and abs(q * p - a) > max(0.02, 0.0005 * a):
-        if not re.search(r"[.,]", amount or "") and abs(q * p - a / 100) <= max(0.02, 0.0005 * a / 100):
-            amount = f"{a / 100:.2f}"
-        elif not re.search(r"[.,]", price or "") and abs(q * p / 100 - p / 100 * q) < 1e-9 and abs(q * p / 100 - a) <= max(0.02, 0.0005 * a):
-            price = f"{p / 100:.2f}"
+    if not (q and p and a) or abs(q * p - a) <= max(0.02, 0.0005 * a):
+        return price, amount
+    if not re.search(r"[.,]", amount or ""):
+        for k in (10, 100, 1000):
+            if abs(q * p - a / k) <= max(0.02, 0.0005 * a / k):
+                return price, f"{a / k:.2f}"
+    if not re.search(r"[.,]", price or ""):
+        cand = a / q
+        for k in (10, 100, 1000, 10_000, 100_000, 1_000_000):
+            if cand > 0 and abs(p / k - cand) <= 0.002 * cand:
+                return f"{cand:.4f}".rstrip("0").rstrip("."), amount
     return price, amount
 
 
