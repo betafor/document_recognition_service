@@ -71,8 +71,48 @@ def _follow_lines(words: list[Word], text_h: float, width: float) -> list[list[W
     return lines
 
 
+def _level_slope(words: list[Word], text_h: float) -> float:
+    """Остаточный наклон строк (по y на единицу x): тот, при котором центры слов собираются в самые узкие полосы."""
+    xs = [(w.x0 + w.x1) / 2 for w in words]
+    ys = [(w.top + w.bottom) / 2 for w in words]
+    x_mid = sum(xs) / len(xs)
+    bin_h = max(text_h * 0.5, 1.0)
+    best, best_score = 0.0, -1.0
+    for k in range(-30, 31):
+        slope = k * 0.002                                     # до +-0,06: около 3,4 градуса
+        counts: dict[int, int] = {}
+        for x, y in zip(xs, ys):
+            b = int((y - slope * (x - x_mid)) // bin_h)
+            counts[b] = counts.get(b, 0) + 1
+        score = sum(c * c for c in counts.values())
+        if score > best_score + 1e-9:
+            best, best_score = slope, score
+    return best
+
+
 def build_word_table(words: list[Word], bbox: tuple[float, float, float, float]):
     """words - слова внутри области таблицы; bbox - (x0, top, x1, bottom) той же области."""
+    if not words:
+        return None
+    hs = sorted(w.bottom - w.top for w in words)
+    slope = _level_slope(words, hs[len(hs) // 2])
+    if slope == 0.0:
+        return _build(words, bbox)
+    x_mid = sum((w.x0 + w.x1) / 2 for w in words) / len(words)
+    leveled, origin = [], {}
+    for w in words:
+        shift = slope * ((w.x0 + w.x1) / 2 - x_mid)
+        c = w.model_copy(update={"top": w.top - shift, "bottom": w.bottom - shift})
+        leveled.append(c)
+        origin[id(c)] = w
+    built = _build(leveled, bbox)
+    if built is None:
+        return None
+    rows, used = built
+    return rows, [origin[id(w)] for w in used]
+
+
+def _build(words: list[Word], bbox: tuple[float, float, float, float]):
     bx0, btop, bx1, bbottom = bbox
     width = bx1 - bx0
     if width <= 0 or not words:
@@ -123,7 +163,8 @@ def build_word_table(words: list[Word], bbox: tuple[float, float, float, float])
         rest, nums = _tail(whole)
         r[0], r[1] = rest + [w for w in whole if w not in rest and all(w not in g for _, _, _, g in nums)], nums
     counts = [len(r[1]) for r in rows]
-    n_num = max(set(counts), key=lambda c: (counts.count(c), c))
+    # число числовых колонок - наибольшее, которое есть минимум у 40% строк: часть строк теряет числа, лишних не бывает
+    n_num = max((c for c in set(counts) if sum(1 for x in counts if x >= c) >= 0.4 * len(counts)), default=0)
     if n_num < 2:
         return None
     for r in rows:

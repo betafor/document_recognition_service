@@ -46,19 +46,26 @@ def number_words(gray: np.ndarray, page_number: int, scale: float) -> list[Word]
         conf = float(conf)
         if conf < MIN_CONF:
             continue
-        xs = [p[0] for p in box]
-        ys = [p[1] for p in box]
-        x0, x1, top, bottom = min(xs), max(xs), min(ys), max(ys)
+        (tlx, tly), (trx, try_), (brx, bry), (blx, bly) = box[0], box[1], box[2], box[3]
         m = _STANDALONE.match(text.strip())
         if not m:
             continue                                   # в сегменте есть слова (название с размерами 0.6x100) - это не колонка чисел
         body, start = m.group("num"), m.start("num")
         n = max(len(text.strip()), 1)
         for t in _NUMBER.finditer(body):
-            a, e = start + t.start(), start + t.end()
+            f0, f1 = (start + t.start()) / n, (start + t.end()) / n
+
+            def at(f, ax, ay, bx, by):                      # точка на стороне рамки: рамка длинной строки наклонена
+                return ax + (bx - ax) * f, ay + (by - ay) * f
+
+            lx0, ty0 = at(f0, tlx, tly, trx, try_)
+            lx1, ty1 = at(f1, tlx, tly, trx, try_)
+            _, by0 = at(f0, blx, bly, brx, bry)
+            _, by1 = at(f1, blx, bly, brx, bry)
             words.append(Word(text=t.group(0).replace("'", ""),
-                              x0=(x0 + (x1 - x0) * a / n) * scale, x1=(x0 + (x1 - x0) * e / n) * scale,
-                              top=top * scale, bottom=bottom * scale, page_number=page_number, confidence=conf))
+                              x0=min(lx0, lx1) * scale, x1=max(lx0, lx1) * scale,
+                              top=min(ty0, ty1) * scale, bottom=max(by0, by1) * scale,
+                              page_number=page_number, confidence=conf))
     return words
 
 
@@ -69,5 +76,6 @@ def merge_numbers(words: list[Word], numbers: list[Word]) -> list[Word]:
         iy = min(a.bottom, b.bottom) - max(a.top, b.top)
         return ix > 0.3 * min(a.x1 - a.x0, b.x1 - b.x0) and iy > 0.4 * min(a.bottom - a.top, b.bottom - b.top)
 
-    kept = [w for w in words if not (any(ch.isdigit() for ch in w.text) and any(overlaps(w, n) for n in numbers))]
+    # цифровые слова Tesseract и его короткий мусор («оо» на месте «0,03») под числом модели заменяются этим числом
+    kept = [w for w in words if not ((any(ch.isdigit() for ch in w.text) or len(w.text) <= 3) and any(overlaps(w, n) for n in numbers))]
     return kept + numbers
