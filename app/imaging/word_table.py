@@ -220,7 +220,7 @@ def _build(words: list[Word], bbox: tuple[float, float, float, float]):
     for (name_words, _), vals, r in zip(tails, table, rows):
         cells = [_canonical(vals[k]) for k in roles]
         q, p, a = (to_float(c) for c in cells)
-        holds = None not in (q, p, a) and abs(q * p - a) <= max(0.02, 0.0005 * abs(a))
+        holds = row_agrees(vals[roles[0]], vals[roles[1]], vals[roles[2]])
         if not holds and not name_words and r[2] is None:
             continue                                     # ни названия, ни номера, ни арифметики: это реквизиты или шапка, не запись
         out.append([r[2], text(name_words)] + cells)
@@ -263,6 +263,35 @@ def _tail(words: list[Word]):
     return rest, [(v, x1, x0, g) for v, x1, x0, g in nums]
 
 
+def _decimals(raw: str | None) -> int:
+    """Сколько знаков после запятой напечатано в числе."""
+    m = re.search(r"[.,](\d+)\s*$", _clean_num(raw or ""))
+    return len(m.group(1)) if m else 0
+
+
+def row_tolerance(q_raw: str | None, p_raw: str | None, a_raw: str | None, q: float, p: float, scale: float = 1.0) -> float:
+    """Допустимая разница между количеством * ценой и суммой.
+
+    Печатное число округлено до своего последнего знака, поэтому истинное лежит в пределах половины этого знака.
+    В учётной системе цена или количество могут храниться точнее, чем напечатано: тогда
+        |q*p - a| <= q * (полшага цены) + p * (полшага количества) + полшага суммы.
+    Целое без дробной части считается точным (количество штук), у суммы шаг не меньше копейки."""
+    dq = _decimals(q_raw)
+    dp = _decimals(p_raw)
+    da = max(_decimals(a_raw), 2)
+    half_q = 0.5 * 10 ** -dq if dq else 0.0
+    half_p = 0.5 * 10 ** -dp if dp else 0.0
+    half_a = 0.5 * 10 ** -da / scale
+    return abs(q) * half_p + abs(p) * half_q + half_a + 1e-6
+
+
+def row_agrees(q_raw: str | None, p_raw: str | None, a_raw: str | None, scale: float = 1.0) -> bool:
+    q, p, a = to_float(q_raw), to_float(p_raw), to_float(a_raw)
+    if None in (q, p, a):
+        return False
+    return abs(q * p - a / scale) <= row_tolerance(q_raw, p_raw, a_raw, q, p, scale)
+
+
 def to_float(v: str | None) -> float | None:
     if not v:
         return None
@@ -292,7 +321,7 @@ def _qty_by_sum(qty: str | None, price: str | None, amount: str | None) -> str |
     q, p, a = to_float(qty), to_float(price), to_float(amount)
     if p is None or a is None or p <= 0 or a <= 0:
         return qty
-    if q is not None and abs(q * p - a) <= max(0.02, 0.0005 * a):
+    if q is not None and row_agrees(qty, price, amount):
         return qty
     ratio = a / p
     if abs(ratio - round(ratio)) <= 0.004 and round(ratio) >= 1:
@@ -304,11 +333,11 @@ def _fix_decimals(qty: str | None, price: str | None, amount: str | None):
     """Модель потеряла десятичный разделитель: «803790» вместо «8037.90», «5700000» вместо «57.0000».
     Исправляем, только если арифметика строки после этого сходится."""
     q, p, a = to_float(qty), to_float(price), to_float(amount)
-    if not (q and p and a) or abs(q * p - a) <= max(0.02, 0.0005 * a):
+    if not (q and p and a) or row_agrees(qty, price, amount):
         return price, amount
     if not re.search(r"[.,]", amount or ""):
         for k in (10, 100, 1000):
-            if abs(q * p - a / k) <= max(0.02, 0.0005 * a / k):
+            if row_agrees(qty, price, amount, scale=k):
                 return price, f"{a / k:.2f}"
     if not re.search(r"[.,]", price or ""):
         cand = a / q
@@ -328,8 +357,7 @@ def _roles(table: list[list[str | None]]):
     triples = [(i, j, k) for i in range(n) for j in range(n) for k in range(n) if len({i, j, k}) == 3 and i < k and j < k] if n >= 3 else []
     for i, j, k in triples:
         # сумма с потерянным разделителем («261682» вместо «2616.82») тоже подтверждает колонки: потом её исправит _fix_decimals
-        ok = sum(1 for r in vals if None not in (r[i], r[j], r[k])
-                 and any(abs(r[i] * r[j] - r[k] / d) <= max(0.02, 0.0005 * abs(r[k]) / d) for d in (1, 10, 100, 1000)))
+        ok = sum(1 for raw in table if any(row_agrees(raw[i], raw[j], raw[k], scale=d) for d in (1, 10, 100, 1000)))
         # количество часто не прочитано: тогда колонки проверяем по делимости суммы на цену
         div = sum(1 for r in vals if None not in (r[j], r[k]) and r[j] > 0 and abs(r[k] / r[j] - round(r[k] / r[j])) <= 0.004 and r[k] / r[j] >= 1)
         score = ok + 0.5 * div

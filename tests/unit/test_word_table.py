@@ -37,3 +37,16 @@ def test_fix_decimals_only_when_arithmetic_agrees():
     assert _fix_decimals("28", "93.458", "261682") == ("93.458", "2616.82")
     assert _fix_decimals("100", "5700000", "5700.00")[0] == "57"
     assert _fix_decimals("5", "10", "53") == ("10", "53")
+
+
+def test_row_tolerance_follows_printed_precision():
+    from app.imaging.word_table import row_agrees
+    # цена напечатана с 2 знаками, в учётной системе 93.458: расхождение 0.06 допустимо
+    assert row_agrees("28", "93.46", "2616.82")
+    # а ошибка в одну цифру суммы - нет
+    assert not row_agrees("28", "93.46", "2716.82")
+    # точная цена (3 знака) такого допуска не даёт
+    assert not row_agrees("28", "93.458", "2616.90")
+    assert row_agrees("12", "916.66", "10999.92")
+    # количество с дробной частью напечатано округлённо
+    assert row_agrees("0.33", "100.00", "33.33")
