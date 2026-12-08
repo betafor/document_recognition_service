@@ -31,10 +31,25 @@ def available() -> bool:
 
 
 def _get():
+    """RapidOCR; если в OCR_MODELS_DIR лежат модели PP-OCRv5 для восточнославянских языков - с ними (читают кириллицу и
+    сохраняют разделители тысяч и десятичные знаки), иначе с моделями, что идут в пакете."""
     global _engine
     if _engine is None:
+        import pathlib
+
+        import rapidocr_onnxruntime
         from rapidocr_onnxruntime import RapidOCR
-        _engine = RapidOCR()
+        from rapidocr_onnxruntime.ch_ppocr_v3_rec import TextRecognizer
+        from rapidocr_onnxruntime.utils import read_yaml
+        models = pathlib.Path(os.environ.get("OCR_MODELS_DIR", "/opt/ocr-models"))
+        rec, keys, det = models / "eslav_pp-ocrv5_mobile_rec.onnx", models / "ppocrv5_eslav_dict.txt", models / "pp-ocrv5_mobile_det.onnx"
+        kwargs = {"det_model_path": str(det)} if det.exists() else {}
+        engine = RapidOCR(**kwargs)
+        if rec.exists() and keys.exists():
+            cfg = read_yaml(str(pathlib.Path(rapidocr_onnxruntime.__file__).parent / "config.yaml"))["Rec"]
+            cfg["model_path"], cfg["keys_path"] = str(rec), str(keys)
+            engine.text_recognizer = TextRecognizer(cfg)
+        _engine = engine
     return _engine
 
 
