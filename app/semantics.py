@@ -157,6 +157,7 @@ class ColumnMeaningAssigner:
         min_score: int = 1,
     ) -> dict[int, ColumnRole]:
         roles: dict[int, ColumnRole] = {}
+        guessed_by_data: set[int] = set()
 
         for col_idx in range(len(header_row)):
             header_text = " ".join(str(header_row[col_idx] or "").lower().split())   # переносы строк в заголовке -> пробел
@@ -173,8 +174,15 @@ class ColumnMeaningAssigner:
                 meaningful_text = [v for v in values if len(v) > 3 and not FloatUtils.is_float(v)]
                 if meaningful_text and len(meaningful_text) >= numeric_count:
                     best_role = ColumnRole.NOMENCLATURE
+                    guessed_by_data.add(col_idx)
 
             roles[col_idx] = best_role
+
+        # Наименование по данным - запасной путь только для таблицы, где заголовок «Товари/Найменування» не нашёлся.
+        # Если колонка названия определена по заголовку, текстовые «Серія», «Термін», «Виробник» не должны её вытеснить.
+        if any(role == ColumnRole.NOMENCLATURE and idx not in guessed_by_data for idx, role in roles.items()):
+            for idx in guessed_by_data:
+                roles[idx] = ColumnRole.UNKNOWN
 
         return roles
 
