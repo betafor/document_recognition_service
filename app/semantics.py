@@ -3,6 +3,8 @@
 данные приходят параметром из app/patterns/*.py."""
 from __future__ import annotations
 
+import re
+
 from app.models import ColumnRole, DocumentKind, ParsedLine, Word
 from app.patterns.column_patterns import HANDWRITTEN_QUANTITY_MARKERS, VAT_EXCLUDED_MARKERS, VAT_INCLUDED_MARKERS
 from app.utils.float_utils import FloatUtils
@@ -161,6 +163,7 @@ class ColumnMeaningAssigner:
 
         for col_idx in range(len(header_row)):
             header_text = " ".join(str(header_row[col_idx] or "").lower().split())   # переносы строк в заголовке -> пробел
+            header_text = re.sub(r"(?<=\w)-\s+(?=\w)", "-", header_text)            # «Кіл-\nть» -> «кіл-ть» (перенос по слогу)
 
             best_role, best_score = ColumnRole.UNKNOWN, 0
             for role, keywords in role_keywords.items():
