@@ -41,6 +41,8 @@ class HeaderExtractor:
         lines = [ln for ln in lines if not ln.lower().lstrip().startswith(p.basis_markers)] if p.basis_markers else lines
         for line in lines:
             for m in p.number_and_date.finditer(line):
+                if self._is_reference(line, m):
+                    continue
                 parsed = self._to_iso(m, p.months)
                 if parsed:
                     return (m.group("num") or m.group("num_pl")).strip(), parsed
@@ -49,10 +51,19 @@ class HeaderExtractor:
         for i in range(len(lines)):
             window = " ".join(lines[i:i + 3])
             for m in p.number_and_date.finditer(window):
+                if self._is_reference(window, m):
+                    continue
                 parsed = self._to_iso(m, p.months)
                 if parsed:
                     return (m.group("num") or m.group("num_pl")).strip(), parsed
         return None, None
+
+    # «Згідно договору №1995 від 11 лютого 2013 р.», «Замовлення №… від …»: номер и дата другого документа, а не накладной.
+    _REFERENCE_BEFORE = re.compile(r"(?:договор|договір|угод|замовленн|заявк|підстав|основани)\w*[^№]{0,25}$", re.IGNORECASE)
+
+    @classmethod
+    def _is_reference(cls, text: str, m: re.Match) -> bool:
+        return bool(cls._REFERENCE_BEFORE.search(text[max(0, m.start() - 45):m.start()]))
 
     @staticmethod
     def _to_iso(m: re.Match, months: dict[str, int]) -> str | None:
