@@ -12,3 +12,13 @@ def test_goods_code_is_not_name_and_short_quantity_header_is_quantity():
     assert roles[2] == ColumnRole.ARTICLE_CODE
     assert roles[3] == ColumnRole.NOMENCLATURE
     assert roles[5] == ColumnRole.QUANTITY
+
+
+def test_among_several_goods_columns_the_one_with_letters_is_the_name():
+    """Заголовок кода не из списка известных: «Номер товару» содержит «товар», но ячейки - только цифры."""
+    header = ["№", "Номер товару", "Найменування товару", "Кільк (од.)", "Ціна без ПДВ", "Сума без ПДВ"]
+    rows = [["1", "80878721", "GALA Авт СМЗ порошк. 405г", "24", "40,33", "967,92"],
+            ["2", "83928209", "LENOR Кондиц. для білизни", "12", "89,56", "1 074,72"]]
+    roles = ColumnMeaningAssigner().assign(header, rows, ROLE_KEYWORDS)
+    assert roles[2] == ColumnRole.NOMENCLATURE
+    assert roles[1] != ColumnRole.NOMENCLATURE

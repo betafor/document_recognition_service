@@ -187,6 +187,21 @@ class ColumnMeaningAssigner:
             for idx in guessed_by_data:
                 roles[idx] = ColumnRole.UNKNOWN
 
+        # Несколько колонок с «товар» в заголовке («Код товару», «Найменування товару», «Номер товару»):
+        # наименование - та, где в ячейках буквы; колонки из одних цифр и знаков (коды, штрихкоды) - не наименование.
+        named = [idx for idx, role in roles.items() if role == ColumnRole.NOMENCLATURE and idx not in guessed_by_data]
+        if len(named) > 1:
+            def letter_share(idx: int) -> float:
+                values = [str(r[idx]) for r in data_rows if idx < len(r) and r[idx]]
+                if not values:
+                    return 0.0
+                return sum(1 for v in values if len(re.findall(r"[^\W\d_]", v)) >= 3) / len(values)
+
+            best = max(named, key=lambda idx: (letter_share(idx), -idx))
+            for idx in named:
+                if idx != best:
+                    roles[idx] = ColumnRole.UNKNOWN
+
         return roles
 
     def find_nomenclature_column(self, roles: dict[int, ColumnRole]) -> int | None:
