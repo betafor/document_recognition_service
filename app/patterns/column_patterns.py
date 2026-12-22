@@ -13,7 +13,7 @@ ROLE_KEYWORDS: dict[ColumnRole, set[str]] = {
         "услуга", "товари", "наименование",
         "nazwa", "towar", "usługi", "uslugi",                 # pl
     },
-    ColumnRole.QUANTITY: {"кіл-сть", "кіл-ть", "кількість", "количество", "кол-во", "ilość", "ilosc"},
+    ColumnRole.QUANTITY: {"кіл-сть", "кіл-ть", "кількість", "кільк", "количество", "кол-во", "ilość", "ilosc"},   # «Кільк (од.)»
     ColumnRole.UNIT: {"од.", "одиниц", "ед."},
     ColumnRole.UNIT_CODE: {"код одиниці", "код одиницы", "код од"},
     ColumnRole.PRICE: {"ціна", "цена", "cena"},
@@ -21,7 +21,8 @@ ROLE_KEYWORDS: dict[ColumnRole, set[str]] = {
     # «vat» и «wartość», поэтому побеждает и не попадает ни в сумму, ни в ставку.
     ColumnRole.AMOUNT: {"сума", "сумма", "wartość brutto", "wartosc brutto", "wartość netto", "wartosc netto"},
     ColumnRole.VAT_RATE: {"пдв", "ндс", "ставка", "vat", "stawka"},
-    ColumnRole.ARTICLE_CODE: {"артикул", "код", "art."},
+    # «Код товару» содержит «товар», но это код, а не название: длиннее «товар», поэтому побеждает.
+    ColumnRole.ARTICLE_CODE: {"артикул", "код", "art.", "код товару", "код товара", "код товар"},
     ColumnRole.BARCODE: {"штрихкод", "штрих-код"},
     # Колонки, которые НЕ являются итоговой суммой строки, хотя содержат «сумма»: побеждают
     # по длине совпадения. «Сумма без скидки» (печатная форма со скидкой, 1С УНФ) стоит ПЕРЕД
