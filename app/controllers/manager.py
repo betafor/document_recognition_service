@@ -11,7 +11,7 @@ import pdfplumber
 
 from app.config import settings
 from app.controllers.ocr_image import OcrImageController, decode_image, is_image
-from app.controllers.office import OfficeController, has_macros, is_docx, is_xlsx
+from app.controllers.office import (OfficeController, has_macros, has_xls_macros, is_docx, is_xls, is_xlsx)
 from app.controllers.pdf_digital import PdfDigitalController
 from app.models import DocumentClass, ExtractedDocument, RawMatrixDocument
 
@@ -36,14 +36,16 @@ def _render_page(page, dpi: int = PDF_RENDER_DPI) -> np.ndarray:
 
 class ControllerManager:
     def detect_document_class(self, file_bytes: bytes, filename: str = "") -> DocumentClass:
-        """PDF -> по тексту первой страницы; docx/xlsx без макросов -> OFFICE_DOCUMENT;
-        всё остальное (старые .doc/.xls, битые архивы, макросы, мусор) -> UNKNOWN."""
+        """PDF -> по тексту первой страницы; docx/xlsx/xls без макросов -> OFFICE_DOCUMENT;
+        всё остальное (старые .doc, битые архивы, макросы, мусор) -> UNKNOWN."""
         if is_image(file_bytes):
             return DocumentClass.SCANNED_IMAGE
         if b"%PDF" in file_bytes[:1024]:
             return self._detect_pdf(file_bytes)
         if file_bytes.startswith(b"PK") and (is_docx(file_bytes) or is_xlsx(file_bytes)):
             return DocumentClass.UNKNOWN if has_macros(file_bytes) else DocumentClass.OFFICE_DOCUMENT
+        if is_xls(file_bytes):
+            return DocumentClass.UNKNOWN if has_xls_macros(file_bytes) else DocumentClass.OFFICE_DOCUMENT
         return DocumentClass.UNKNOWN
 
     @staticmethod

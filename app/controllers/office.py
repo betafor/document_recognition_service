@@ -23,7 +23,8 @@ docx и xlsx — это zip-архивы с XML внутри. Читаем XML �
      документа (какая из них товарная, решает разбор по шапке).
   4. Текст всех нетабличных строк и абзацев — text_lines (одна строка документа = одна
      строка текста), в порядке чтения.
-Старые двоичные .doc/.xls сюда не попадают: это не zip (см. ControllerManager)."""
+Старые двоичные .doc сюда не попадают: это не zip (см. ControllerManager). Двоичный .xls (Excel 97-2003)
+читаем через xlrd: он только читает, формул и макросов не исполняет; файл с макросами не принимается."""
 from __future__ import annotations
 
 import io
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from xml.etree import ElementTree as ET   # только типы; парсим через defusedxml
 
 from defusedxml import ElementTree as SafeET
+import xlrd
 
 from app.geometry import ROW_DENSITY_THRESHOLD
 from app.models import DocumentClass, ExtractedDocument, ExtractedPage, ExtractedTable
@@ -47,6 +49,7 @@ PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 EXTRACTOR = "office-xml"
 MIN_TABLE_CELLS = 3        # строка с 1-2 ячейками — текст («Постачальник: ...»), не таблица
 MIN_TABLE_ROWS = 2         # таблица — хотя бы шапка и одна строка данных
+MAX_HEADER_GAP = 3         # строк между одиночной строкой шапки и телом таблицы (шапка в две строки)
 
 # Пределы распаковки (защита от zip-бомбы и «толстых» файлов).
 MAX_PART_BYTES = 50 * 1024 * 1024        # одна часть (лист, sharedStrings)
@@ -134,22 +137,40 @@ class _Page:
             self.text_lines.append(line)
 
     def add_grid(self, rows: list[Row]) -> None:
-        """Сетка (таблица Word или лист Excel) -> таблицы и строки текста по порядку."""
+        """Сетка (таблица Word или лист Excel) -> таблицы и строки текста по порядку.
+
+        Шапка в две строки («Сума, / грн», «№ / п/п») на листе Excel: первая строка шапки плотная, вторая
+        (с одним-двумя словами) уже нет. Поэтому одиночную плотную строку не отправляем сразу в текст, а ждём
+        до MAX_HEADER_GAP следующих строк: если дальше идёт плотный блок, эти строки входят в таблицу как
+        продолжение шапки (на разбор строк товаров они не влияют: чисел в них нет)."""
         columns = _logical_columns(rows)
         run: list[list[str | None]] = []
+        held: list[tuple[Row, list[str | None]]] = []      # строки между одиночной шапкой и возможной таблицей
+
+        def emit_text(cells_list):
+            for cells in cells_list:
+                self.add_text_line(" ".join(c for c in cells if c))
 
         def flush():
             if len(run) >= MIN_TABLE_ROWS:
                 self.tables.append(list(run))
             else:                          # одиночная «плотная» строка — это текст
-                for cells in run:
-                    self.add_text_line(" ".join(c for c in cells if c))
+                emit_text(run)
             run.clear()
+            for row, _mapped in held:
+                self.add_text_line(" ".join(c.text.replace("\n", " ") for c in row if c.text))
+            held.clear()
 
         for row in rows:
             mapped = _map_row(row, columns) if columns else None
             if mapped is not None and _is_dense(row, columns):
+                if held and len(run) == 1:
+                    run.extend(m for _r, m in held)
+                    held.clear()
                 run.append(mapped)
+                continue
+            if mapped is not None and len(run) == 1 and len(held) < MAX_HEADER_GAP:
+                held.append((row, mapped))
                 continue
             flush()
             self.add_text_line(" ".join(c.text.replace("\n", " ") for c in row if c.text))
@@ -499,6 +520,88 @@ def extract_xlsx(file_bytes: bytes) -> ExtractedDocument:
     return ExtractedDocument.build(DocumentClass.OFFICE_DOCUMENT, pages, extractor=EXTRACTOR)
 
 
+# =====================================================================
+# Двоичный .xls (Excel 97-2003, контейнер OLE2): xlrd
+# =====================================================================
+
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+MAX_XLS_BYTES = 50 * 1024 * 1024
+
+
+def is_xls(file_bytes: bytes) -> bool:
+    """OLE2-контейнер с книгой Excel (а не старый .doc/.ppt)."""
+    if not file_bytes.startswith(OLE_MAGIC) or len(file_bytes) > MAX_XLS_BYTES:
+        return False
+    try:
+        xlrd.open_workbook(file_contents=file_bytes, on_demand=True).release_resources()
+        return True
+    except Exception:
+        return False
+
+
+def has_xls_macros(file_bytes: bytes) -> bool:
+    """В OLE-файле с макросами есть хранилище VBA (имена записей хранятся в UTF-16LE)."""
+    return "_VBA_PROJECT".encode("utf-16-le") in file_bytes or "Macros".encode("utf-16-le") in file_bytes
+
+
+def _xls_cell_text(book, sheet, r: int, c: int) -> str | None:
+    cell = sheet.cell(r, c)
+    t = cell.ctype
+    if t in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+        return None
+    if t == xlrd.XL_CELL_TEXT:
+        return cell.value.strip() or None
+    if t == xlrd.XL_CELL_NUMBER:
+        fmt = ""
+        try:
+            fmt = book.format_map[book.xf_list[cell.xf_index].format_key].format_str
+        except Exception:
+            pass
+        return _format_percent(str(cell.value)) if "%" in fmt else _format_number(str(cell.value))
+    if t == xlrd.XL_CELL_DATE:
+        try:
+            return xlrd.xldate.xldate_as_datetime(cell.value, book.datemode).strftime("%d.%m.%Y")
+        except Exception:
+            return str(cell.value)
+    if t == xlrd.XL_CELL_BOOLEAN:
+        return "1" if cell.value else "0"
+    return None                                  # ошибки формул (#DIV/0!) - как пустая ячейка
+
+
+def _xls_sheet_rows(book, sheet) -> list[Row]:
+    """Лист -> строки якорей (так же, как для xlsx): левая верхняя ячейка объединения и непустые ячейки."""
+    merges: dict[tuple[int, int], int] = {}          # якорь -> число колонок
+    covered: set[tuple[int, int]] = set()
+    for rlo, rhi, clo, chi in sheet.merged_cells:
+        merges[(rlo, clo)] = chi - clo
+        covered.update((r, c) for r in range(rlo, rhi) for c in range(clo, chi) if (r, c) != (rlo, clo))
+    rows: list[Row] = []
+    for r in range(sheet.nrows):
+        row: Row = []
+        for c in range(sheet.ncols):
+            if (r, c) in covered:
+                continue
+            text = _xls_cell_text(book, sheet, r, c)
+            if text is None and (r, c) not in merges:
+                continue
+            row.append(Cell(col=c, span=merges.get((r, c), 1), text=text))
+        if row:
+            rows.append(row)
+    return rows
+
+
+def extract_xls(file_bytes: bytes) -> ExtractedDocument:
+    book = xlrd.open_workbook(file_contents=file_bytes, formatting_info=True)
+    pages = []
+    for number, sheet in enumerate(book.sheets(), start=1):
+        if sheet.sheet_visible not in (0, 1) and sheet.nrows == 0:
+            continue
+        page = _Page(page_number=number)
+        page.add_grid(_xls_sheet_rows(book, sheet))
+        pages.append(page.build())
+    return ExtractedDocument.build(DocumentClass.OFFICE_DOCUMENT, pages, extractor=EXTRACTOR)
+
+
 class OfficeController:
     def extract(self, file_bytes: bytes) -> ExtractedDocument:
         """Файл -> контейнер. Синхронный: вызывать через asyncio.to_thread."""
@@ -506,4 +609,6 @@ class OfficeController:
             return extract_docx(file_bytes)
         if is_xlsx(file_bytes):
             return extract_xlsx(file_bytes)
-        raise ValueError("Not a docx/xlsx file")
+        if is_xls(file_bytes):
+            return extract_xls(file_bytes)
+        raise ValueError("Not a docx/xlsx/xls file")
