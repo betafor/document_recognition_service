@@ -97,6 +97,45 @@
           ],
           "description": "Seller name as printed; null if not found.",
           "title": "Seller Name"
+        },
+        "total_with_vat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Printed document total with VAT ('Total with VAT'); null if not printed.",
+          "title": "Total With Vat"
+        },
+        "total_without_vat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Printed document total without VAT ('Total without VAT'); null if not printed.",
+          "title": "Total Without Vat"
+        },
+        "vat_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Printed VAT amount of the whole document; null if not printed.",
+          "title": "Vat Amount"
         }
       },
       "required": [
@@ -106,7 +145,10 @@
         "kind",
         "number",
         "prices_include_vat",
-        "seller_name"
+        "seller_name",
+        "total_with_vat",
+        "total_without_vat",
+        "vat_amount"
       ],
       "title": "ResultDocument",
       "type": "object"

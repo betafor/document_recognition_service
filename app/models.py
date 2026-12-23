@@ -250,6 +250,12 @@ class ResultDocument(BaseModel):
         default=None,
         description="True if the printed unit prices include VAT, false if they exclude it, judging by the price "
                     "column heading ('with VAT' / 'without VAT'); null if the heading does not say.")
+    total_without_vat: float | None = Field(
+        default=None, description="Printed document total without VAT ('Total without VAT'); null if not printed.")
+    vat_amount: float | None = Field(
+        default=None, description="Printed VAT amount of the whole document; null if not printed.")
+    total_with_vat: float | None = Field(
+        default=None, description="Printed document total with VAT ('Total with VAT'); null if not printed.")
 
 
 class ResultRow(BaseModel):
@@ -290,7 +296,7 @@ class DocumentResult(BaseModel):
 
 def build_result(database_id: str, status: TaskStatus, kind: DocumentKind, header: DocumentHeader,
                  rows: list[ResultRow], created_at: datetime, client_ref: str | None = None,
-                 prices_include_vat: bool | None = None) -> DocumentResult:
+                 prices_include_vat: bool | None = None, totals=None) -> DocumentResult:
     """Внутренний DocumentHeader/ParsedLine -> публичный контракт."""
     return DocumentResult(
         meta=ResultMeta(database_id=database_id, status=status, created_at=created_at, client_ref=client_ref),
@@ -298,6 +304,9 @@ def build_result(database_id: str, status: TaskStatus, kind: DocumentKind, heade
             kind=kind, number=header.doc_number, date=header.doc_date, seller_name=header.raw_seller_name,
             buyer_name=header.raw_buyer_name,
             prices_include_vat=prices_include_vat,
+            total_without_vat=getattr(totals, "without_vat", None),
+            vat_amount=getattr(totals, "vat", None),
+            total_with_vat=getattr(totals, "with_vat", None),
             identifiers=[ResultIdentifier(type=i.type, value=i.value, source_text=i.context)
                          for i in header.recognized_identifiers]),
         goods_rows=rows,
