@@ -79,7 +79,7 @@ async def process_task(session: AsyncSession, task: TaskORM) -> None:
         rows = await match_lines(session, database_id, parsed.lines)
         status = resolve_final_status(rows)
         result = build_result(database_id, status, parsed.kind, parsed.header, rows, datetime.now(timezone.utc),
-                              client_ref, prices_include_vat=parsed.prices_include_vat)
+                              client_ref, prices_include_vat=parsed.prices_include_vat, totals=parsed.totals)
         await _finish(session, task_id, status=status.value, result_json=result.to_json_dict())
     except Exception as exc:  # любая ошибка конкретной задачи не должна валить воркер
         log.exception("task %s failed", task_id)

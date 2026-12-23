@@ -3,7 +3,7 @@
 Вся "слепая" логика — в app/semantics.py, данные — в app/patterns/*."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.header import HeaderExtractor
 from app.ocr_repair import repair_lines, snap_header_cell
@@ -26,6 +26,7 @@ from app.tenants import (
     resolve_header_patterns,
     resolve_table_patterns,
 )
+from app.totals import DocumentTotals, extract_totals
 
 
 @dataclass
@@ -35,7 +36,8 @@ class ParseResult:
     header: DocumentHeader
     page_count: int
     table_count: int
-    prices_include_vat: bool | None = None   # по заголовку колонки цены; None — не сказано
+    prices_include_vat: bool | None = None   # только по заголовку колонки цены; None — не сказано (выводы по суммам делает клиент)
+    totals: DocumentTotals = field(default_factory=DocumentTotals)   # итоги из текста вне таблицы
 
 
 def classify_kind(doc: ExtractedDocument) -> DocumentKind:
@@ -68,8 +70,9 @@ def parse_extracted(doc: ExtractedDocument) -> ParseResult:
 
     header = HeaderExtractor().extract(_text_lines(doc), resolve_header_patterns(kind))
     modes = [ln.price_includes_vat for ln in lines if ln.price_includes_vat is not None]
+    totals = extract_totals(_text_lines(doc))
     return ParseResult(kind=kind, lines=lines, header=header, page_count=len(doc.pages), table_count=table_count,
-                       prices_include_vat=modes[0] if modes else None)
+                       prices_include_vat=modes[0] if modes else None, totals=totals)
 
 
 def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[list[str | None]]]:
