@@ -1,5 +1,5 @@
 """Итоги документа и режим цен по суммам (синтетические строки)."""
-from app.totals import DocumentTotals, extract_totals, infer_prices_include_vat
+from app.totals import extract_totals
 
 
 def test_three_totals_in_separate_lines():
@@ -25,12 +25,3 @@ def test_bare_total_counts_as_without_vat_only_if_it_adds_up():
 def test_with_vat_total_is_not_taken_as_vat_amount():
     t = extract_totals(["Разом з ПДВ: 139 780,95"])
     assert (t.vat, t.with_vat) == (None, 139780.95)
-
-
-def test_mode_by_sums():
-    totals = DocumentTotals(without_vat=130636.40, vat=9144.55, with_vat=139780.95)
-    assert infer_prices_include_vat([16260.0, 114376.4], totals) is False
-    assert infer_prices_include_vat([139780.95], totals) is True
-    assert infer_prices_include_vat([100.0], totals) is None
-    assert infer_prices_include_vat([100.0], DocumentTotals(without_vat=100.0, with_vat=100.0)) is None   # без ПДВ у продавца
-    assert infer_prices_include_vat([100.0], DocumentTotals()) is None

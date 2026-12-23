@@ -1,7 +1,6 @@
 """Итоги накладной по тексту вне таблицы: «Разом без ПДВ», «Сума ПДВ», «Разом з ПДВ».
 
-Нужны клиенту, чтобы понять, включают ли цены ПДВ, когда в заголовке колонки цены об этом ничего нет
-(сумма строк равна «без ПДВ» - цены без ПДВ; равна «з ПДВ» - с ПДВ), и чтобы сверить итог документа.
+Сервис только отдаёт числа; выводы (включают ли цены ПДВ, сходится ли итог) делает клиент.
 Значение отдаём только если оно найдено явно; иначе None (ничего не угадываем).
 """
 from __future__ import annotations
@@ -60,21 +59,3 @@ def extract_totals(text_lines: list[str]) -> DocumentTotals:
                 totals.without_vat = value
                 break
     return totals
-
-
-def infer_prices_include_vat(line_amounts: list[float], totals: DocumentTotals) -> bool | None:
-    """По суммам: сумма строк совпала с «без ПДВ» - цены без ПДВ (False), с «з ПДВ» - с ПДВ (True).
-    Допуск - полкопейки на строку (округление строк). Неоднозначно или нет итогов - None."""
-    if not line_amounts or totals.without_vat is None or totals.with_vat is None:
-        return None
-    if abs(totals.with_vat - totals.without_vat) < 0.005:      # без ПДВ у продавца: суммы равны, режим не важен
-        return None
-    tol = 0.005 * len(line_amounts) + 0.01
-    total = sum(line_amounts)
-    near_without = abs(total - totals.without_vat) <= tol
-    near_with = abs(total - totals.with_vat) <= tol
-    if near_without and not near_with:
-        return False
-    if near_with and not near_without:
-        return True
-    return None

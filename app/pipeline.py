@@ -26,7 +26,7 @@ from app.tenants import (
     resolve_header_patterns,
     resolve_table_patterns,
 )
-from app.totals import DocumentTotals, extract_totals, infer_prices_include_vat
+from app.totals import DocumentTotals, extract_totals
 
 
 @dataclass
@@ -36,7 +36,7 @@ class ParseResult:
     header: DocumentHeader
     page_count: int
     table_count: int
-    prices_include_vat: bool | None = None   # по заголовку колонки цены, иначе по итогам; None — не сказано
+    prices_include_vat: bool | None = None   # только по заголовку колонки цены; None — не сказано (выводы по суммам делает клиент)
     totals: DocumentTotals = field(default_factory=DocumentTotals)   # итоги из текста вне таблицы
 
 
@@ -71,9 +71,8 @@ def parse_extracted(doc: ExtractedDocument) -> ParseResult:
     header = HeaderExtractor().extract(_text_lines(doc), resolve_header_patterns(kind))
     modes = [ln.price_includes_vat for ln in lines if ln.price_includes_vat is not None]
     totals = extract_totals(_text_lines(doc))
-    mode = modes[0] if modes else infer_prices_include_vat([ln.amount for ln in lines if ln.amount is not None], totals)
     return ParseResult(kind=kind, lines=lines, header=header, page_count=len(doc.pages), table_count=table_count,
-                       prices_include_vat=mode, totals=totals)
+                       prices_include_vat=modes[0] if modes else None, totals=totals)
 
 
 def _pick_goods_tables(doc: ExtractedDocument, kind: DocumentKind) -> list[list[list[str | None]]]:
