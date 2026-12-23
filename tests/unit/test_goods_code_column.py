@@ -22,3 +22,12 @@ def test_among_several_goods_columns_the_one_with_letters_is_the_name():
     roles = ColumnMeaningAssigner().assign(header, rows, ROLE_KEYWORDS)
     assert roles[2] == ColumnRole.NOMENCLATURE
     assert roles[1] != ColumnRole.NOMENCLATURE
+
+
+def test_barcode_column_stays_barcode_and_article_is_the_goods_code():
+    """«Штрих-код товару» содержит «код товару», но это штрихкод, а не артикул."""
+    header = ["№", "Штрих-код\nтовару", "Код\nтовару", "Найменування товару", "Кільк\n(од.)", "Ціна без\nПДВ"]
+    rows = [["1", "8006530178297", "80878721", "GALA Авт СМЗ порошк. 405г", "24", "40,33"]]
+    roles = ColumnMeaningAssigner().assign(header, rows, ROLE_KEYWORDS)
+    assert roles[1] == ColumnRole.BARCODE
+    assert roles[2] == ColumnRole.ARTICLE_CODE
