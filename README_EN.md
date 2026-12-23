@@ -26,7 +26,7 @@ The file is kept only while the task is being processed.
 | Format | Supported |
 | --- | --- |
 | PDF with a text layer (digital) | yes |
-| Excel `.xlsx`, Word `.docx` without macros | yes |
+| Excel `.xlsx` and `.xls` (97-2003), Word `.docx` without macros | yes |
 | Scans and photos, legacy `.doc` / `.xls`, macro files, damaged archives | no, status `REJECTED_UNSUPPORTED_FORMAT` |
 
 The format is detected from the content, not the file name. The size limit is 20 MB (`MAX_UPLOAD_MB`); a larger file gets HTTP 413. OCR for scans and photos is planned.
